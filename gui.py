@@ -382,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        try:
+            server.state.stop()
+        except BadConfig:
+            pass
         server.shutdown()
         server.server_close()
     return 0

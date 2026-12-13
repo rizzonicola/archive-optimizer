@@ -12,6 +12,7 @@ import concurrent.futures as futures
 import hashlib
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import time
@@ -55,11 +56,23 @@ _EVENT_OUT = None
 
 
 def _emit(event: str, **data) -> None:
+    global _EVENT_OUT
     if not _JSON_EVENTS or _EVENT_OUT is None:
         return
     import json
-    _EVENT_OUT.write(json.dumps({"event": event, **data}, ensure_ascii=False) + "\n")
-    _EVENT_OUT.flush()
+    try:
+        _EVENT_OUT.write(json.dumps({"event": event, **data}, ensure_ascii=False) + "\n")
+        _EVENT_OUT.flush()
+    except OSError:
+        # The event pipe disappeared (GUI closed): keep the work running.
+        _EVENT_OUT = None
+
+
+def _finish_state(state: State, run_id: str, status: str) -> None:
+    try:
+        state.finish_run(run_id, status)
+    except sqlite3.Error as exc:
+        print(f"ATTENZIONE: stato finale non salvato: {exc}", file=sys.stderr)
 
 
 def _positive(value: str) -> int:
@@ -506,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             state = State(state_path)
             state.start_run(run_id, str(inp.resolve()), str(out.resolve()), vars(args))
-    except (OptimizerError, OSError) as exc:
+    except (OptimizerError, OSError, sqlite3.Error) as exc:
         message = f"impossibile aprire il database di stato: {exc}"
         _emit("error", message=message)
         print(f"ERRORE: {message}", file=sys.stderr)
@@ -541,17 +554,22 @@ def main(argv: list[str] | None = None) -> int:
         with output_lock(out):
             rc = _execute(args, source, plan, tools, out, temp, state, run_id, records, owned)
     except Interrupted:
-        state.finish_run(run_id, "interrupted")
+        _finish_state(state, run_id, "interrupted")
         _emit("error", message="elaborazione interrotta", interrupted=True)
         print("\nInterrotto. Il lavoro può essere ripreso con --resume.", file=sys.stderr)
         rc = 130
+    except sqlite3.Error as exc:
+        _finish_state(state, run_id, "failed")
+        _emit("error", message=f"errore del database di stato: {exc}")
+        print(f"ERRORE del database di stato: {exc}", file=sys.stderr)
+        rc = 1
     except OptimizerError as exc:
-        state.finish_run(run_id, "failed")
+        _finish_state(state, run_id, "failed")
         _emit("error", message=str(exc))
         print(f"ERRORE: {exc}", file=sys.stderr)
         rc = 1
     except OSError as exc:
-        state.finish_run(run_id, "failed")
+        _finish_state(state, run_id, "failed")
         _emit("error", message=f"errore di I/O: {exc}")
         print(f"ERRORE di I/O: {exc}", file=sys.stderr)
         rc = 1

@@ -64,6 +64,15 @@ class CliIntegrationTests(unittest.TestCase):
         self.assertIn("database di stato non esiste", proc.stderr)
         self.assertFalse(self.out.exists())
 
+    def test_corrupt_state_database_fails_cleanly(self):
+        (self.src / "a.json").write_bytes(b"{}")
+        self.state.write_bytes(b"not a sqlite database" * 100)
+        proc = self._run()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("database di stato", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertFalse(self.out.exists())
+
     def test_second_run_without_resume_reports_conflicts(self):
         (self.src / "a.json").write_bytes(b"{}")
         proc = self._run()

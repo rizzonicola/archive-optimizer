@@ -17,7 +17,14 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from optimizer.planner import build_plan, check_overlap
-from optimizer.processor import _orientation_from_meta
+from optimizer.processor import (
+    Config,
+    PhotoQualityError,
+    Processor,
+    Result,
+    _orientation_from_meta,
+    _photo_quality_ladder,
+)
 from optimizer.report import format_summary, render_progress, summarize, write_report
 from optimizer.source import DirSource, Entry, ZipSource, _safe_zip_rel, classify
 from optimizer.state import State, new_run_id
@@ -25,6 +32,7 @@ from optimizer.tools import Tools, detect_tools
 from optimizer.tuning import recommended_jobs
 from optimizer.util import (
     OptimizerError,
+    VerificationError,
     dedupe_name,
     output_lock,
 )
@@ -473,6 +481,99 @@ class TuningTests(unittest.TestCase):
         self.assertEqual(_orientation_from_meta(meta("0")), 1)
         self.assertEqual(_orientation_from_meta(meta("9")), 1)
         self.assertEqual(_orientation_from_meta(PhotoMeta()), 1)
+
+
+class EventEmitTests(unittest.TestCase):
+    def test_broken_event_pipe_disables_events_without_raising(self):
+        class BrokenPipe:
+            def write(self, _text):
+                raise BrokenPipeError
+
+            def flush(self):
+                raise BrokenPipeError
+
+        import archive_optimizer
+
+        with mock.patch.object(archive_optimizer, "_JSON_EVENTS", True), \
+                mock.patch.object(archive_optimizer, "_EVENT_OUT", BrokenPipe()):
+            archive_optimizer._emit("progress", done=1)
+            self.assertIsNone(archive_optimizer._EVENT_OUT)
+
+
+class PhotoQualityRetryTests(unittest.TestCase):
+    def test_ladder_starts_at_configured_quality(self):
+        self.assertEqual(_photo_quality_ladder(88), [88, 90, 92, 94, 96])
+        self.assertEqual(_photo_quality_ladder(82), [82, 90, 92, 94, 96])
+        self.assertEqual(_photo_quality_ladder(95), [95, 96])
+        self.assertEqual(_photo_quality_ladder(96), [96])
+        self.assertEqual(_photo_quality_ladder(100), [100])
+        for quality in range(0, 101):
+            ladder = _photo_quality_ladder(quality)
+            self.assertEqual(ladder, sorted(set(ladder)))
+            self.assertTrue(all(0 <= q <= 100 for q in ladder))
+
+    def _processor(self, root: Path, quality: int = 88) -> tuple[Processor, Entry]:
+        cfg = Config(
+            output_root=root, staging_dir=root, temp_dir=root,
+            tools=Tools(
+                cjxl="cjxl", djxl="djxl", exiftool="exiftool",
+                ffmpeg="ffmpeg", ffprobe="ffprobe",
+            ),
+            state=None,  # type: ignore[arg-type]
+            run_id="run", overwrite=False, verify=True, audio_mode="copy",
+            opus_bitrate="160k", crf=28, preset=6, photo_quality=quality,
+            keep_metadata=False, jxl_effort=7, timeout=0,
+        )
+        entry = Entry(
+            key="photo.jpg", rel="photo.jpg", size=1000, kind="jpeg",
+            primary_rel="photo.jxl",
+        )
+        return Processor(cfg, mock.Mock(kind="dir"), {}), entry
+
+    def test_retries_at_the_next_quality_when_ssim_is_low(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "photo.jpg").write_bytes(b"x" * 1000)
+            processor, entry = self._processor(root)
+            expected = Result(entry.key, "photo.jxl", "convert_photo_jxl", "converted")
+            with mock.patch(
+                "optimizer.processor.read_photo_meta", return_value=PhotoMeta(),
+            ), mock.patch.object(
+                processor, "_encode_photo",
+                side_effect=[PhotoQualityError("low"), expected],
+            ) as encode:
+                self.assertIs(processor._convert_photo(entry, root / "photo.jpg", 1000), expected)
+            self.assertEqual([call.args[-1] for call in encode.call_args_list], [88, 90])
+
+    def test_other_verification_errors_are_not_retried(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "photo.jpg").write_bytes(b"x" * 1000)
+            processor, entry = self._processor(root)
+            with mock.patch(
+                "optimizer.processor.read_photo_meta", return_value=PhotoMeta(),
+            ), mock.patch.object(
+                processor, "_encode_photo",
+                side_effect=VerificationError("metadati non conservati"),
+            ) as encode:
+                with self.assertRaises(VerificationError):
+                    processor._convert_photo(entry, root / "photo.jpg", 1000)
+            self.assertEqual(encode.call_count, 1)
+
+    def test_reports_the_last_quality_attempt_when_all_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "photo.jpg").write_bytes(b"x" * 1000)
+            processor, entry = self._processor(root)
+            with mock.patch(
+                "optimizer.processor.read_photo_meta", return_value=PhotoMeta(),
+            ), mock.patch.object(
+                processor, "_encode_photo",
+                side_effect=PhotoQualityError("low"),
+            ) as encode:
+                with self.assertRaises(PhotoQualityError):
+                    processor._convert_photo(entry, root / "photo.jpg", 1000)
+            self.assertEqual(encode.call_count, 5)
 
 
 class VideoVerifyTests(unittest.TestCase):

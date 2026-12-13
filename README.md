@@ -201,8 +201,10 @@ Photos are always verified, even without `--verify`:
 - **JPEG q100:** `cjxl --lossless_jpeg=1`, then `djxl` reconstructs the JPEG
   and the SHA-256 must match the original. The reconstruction is byte-identical.
 - **JPEG q<100:** `djxl` decodes to display-referred sRGB and FFmpeg computes
-  SSIM against the source. The result must be at least **0.98**, otherwise the
-  original is copied. The original ICC profile is extracted with
+  SSIM against the source. The result must be at least **0.98**. If it is not,
+  the photo is retried at q90, q92, q94, then q96, and the first attempt that
+  passes the floor and is smaller than the original is kept. If every attempt
+  fails, the original is copied. The original ICC profile is extracted with
   `djxl --orig_icc_out` and must be present; libjxl may canonicalize a known
   profile while preserving its color meaning, so the rendered appearance is
   what the SSIM check proves. Orientation must survive too.
@@ -313,7 +315,7 @@ built on this stream.
 
 ## Tests
 
-All tests use real tools, not mocked conversions. On NixOS:
+The integration tests use real tools, not mocked conversions. On NixOS:
 
 ```bash
 nix shell nixpkgs#python3 nixpkgs#ffmpeg-full nixpkgs#libjxl nixpkgs#exiftool \
@@ -323,7 +325,7 @@ nix shell nixpkgs#python3 nixpkgs#ffmpeg-full nixpkgs#libjxl nixpkgs#exiftool \
 If the tools are not on `PATH`, the photo/video conversion tests are skipped
 automatically and the logic, ZIP, CLI, and GUI tests still run.
 
-Result in the development environment: **60 tests, all passing** (about 26
+Result in the development environment: **75 tests, all passing** (about 30
 seconds). Coverage includes:
 
 - byte-identical JPEG reconstruction and EXIF/GPS/date/XMP metadata;

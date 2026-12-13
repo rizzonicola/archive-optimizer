@@ -110,6 +110,17 @@ def _params_json(params: dict) -> str:
 
 
 SSIM_MIN = 0.98
+# A failed quality floor is retried at these steps (only above the configured
+# quality). Measured on real archive failures: q90 recovers most of them.
+QUALITY_RETRIES = (90, 92, 94, 96)
+
+
+class PhotoQualityError(VerificationError):
+    """SSIM below the floor at this quality; a higher quality may pass."""
+
+
+def _photo_quality_ladder(configured: int) -> list[int]:
+    return [configured] + [q for q in QUALITY_RETRIES if q > configured]
 
 
 def _orientation_from_meta(meta: PhotoMeta) -> int:
@@ -336,6 +347,26 @@ class Processor:
             )
         before = read_photo_meta(t, local)
         orientation = _orientation_from_meta(before)
+        qualities = (
+            _photo_quality_ladder(self.cfg.photo_quality)
+            if entry.kind == "jpeg" else [self.cfg.photo_quality]
+        )
+        last_error: VerificationError | None = None
+        for quality in qualities:
+            try:
+                return self._encode_photo(
+                    entry, local, local_size, before, orientation, quality,
+                )
+            except PhotoQualityError as exc:
+                last_error = exc
+        assert last_error is not None
+        raise last_error
+
+    def _encode_photo(
+        self, entry: Entry, local: Path, local_size: int,
+        before: PhotoMeta, orientation: int, quality: int,
+    ) -> Result:
+        t = self.cfg.tools
         with temp_output(self.cfg.staging_dir, ".jxl") as tmp:
             cmd = [
                 t.cjxl, str(local), str(tmp),
@@ -343,12 +374,10 @@ class Processor:
                 "--num_threads=1", "--quiet",
             ]
             if entry.kind == "jpeg":
-                if self.cfg.photo_quality == 100:
+                if quality == 100:
                     cmd += ["--lossless_jpeg=1"]
                 else:
-                    cmd += [
-                        "--lossless_jpeg=0", "-q", str(self.cfg.photo_quality),
-                    ]
+                    cmd += ["--lossless_jpeg=0", "-q", str(quality)]
             else:
                 cmd += ["-d", "0"]
             run_tool(cmd, timeout=self.cfg.timeout)
@@ -380,13 +409,13 @@ class Processor:
                     raise VerificationError("orientamento non conservato")
 
             if entry.kind == "jpeg":
-                if self.cfg.photo_quality == 100:
+                if quality == 100:
                     self._verify_jpeg(local, tmp)
                     verification = "lossless-jpeg+metadata+icc"
                 else:
-                    score = self._verify_jpeg_lossy(local, tmp, before)
+                    score = self._verify_jpeg_lossy(local, tmp, before, quality)
                     verification = (
-                        f"visually-lossless(ssim={score:.4f})"
+                        f"visually-lossless(ssim={score:.4f},q={quality})"
                         + ("+metadata" if self.cfg.keep_metadata else "+icc+orientation")
                     )
             else:
@@ -428,7 +457,7 @@ class Processor:
                     "la ricostruzione JPEG dal JXL non è identica all'originale"
                 )
 
-    def _verify_jpeg_lossy(self, local: Path, jxl: Path, before) -> float:
+    def _verify_jpeg_lossy(self, local: Path, jxl: Path, before, quality: int) -> float:
         t = self.cfg.tools
         # Direct FFmpeg decoding is faster but not color-managed: it reads the
         # JXL's native encoding, which can shift SSIM near the threshold when
@@ -465,8 +494,9 @@ class Processor:
                 ):
                     raise VerificationError("profilo ICC non conservato")
         if score < SSIM_MIN:
-            raise VerificationError(
-                f"qualità visiva insufficiente (SSIM {score:.4f} < {SSIM_MIN})"
+            raise PhotoQualityError(
+                f"qualità visiva insufficiente a q{quality} "
+                f"(SSIM {score:.4f} < {SSIM_MIN})"
             )
         return score
 
