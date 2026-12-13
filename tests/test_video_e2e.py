@@ -180,6 +180,30 @@ class VideoIntegrationTests(unittest.TestCase):
         self.assertIn("streams+metadata+decode", row["metadata_verification"])
         self.assertEqual(row["dest_sha256"], sha256(output))
 
+    def test_rotated_video_is_baked_upright(self):
+        source = self.src / "rotated.mp4"
+        ffmpeg(
+            "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "4", "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+            "-c:a", "aac", "-b:a", "128k", source,
+        )
+        rotated = self.src / "rotated-source.mp4"
+        ffmpeg("-display_rotation", "90", "-i", source, "-c", "copy", rotated)
+        rotated.replace(source)
+
+        self._run("--profile", "balanced")
+        output = self.out / "rotated.mkv"
+        self.assertTrue(output.is_file())
+        stream = next(
+            s for s in probe(output)["streams"] if s["codec_type"] == "video"
+        )
+        self.assertEqual(stream["width"], 480)
+        self.assertEqual(stream["height"], 640)
+        side_data = stream.get("side_data_list") or []
+        self.assertFalse(any("rotation" in item for item in side_data))
+
     def test_default_strips_global_tags_keeps_streams_and_chapters(self):
         source = self.src / "privacy.mkv"
         make_video(source, duration=6.0, size="640x480")

@@ -160,6 +160,9 @@ when a different trade-off is wanted.
 The directory structure and empty directories are reproduced. File timestamps
 are carried to the output (ZIP timestamps come from the archive).
 
+Rotated videos are baked upright during conversion: the output has the
+player-visible orientation and no rotation flag to depend on.
+
 If the result is not smaller than the original, the original is copied. This
 applies to both photos and videos.
 
@@ -213,8 +216,8 @@ Photos are always verified, even without `--verify`:
 
 Videos are compared with `ffprobe` before and after:
 
-- number and type of streams, codec, resolution, fps, aspect ratio, bit depth,
-  color/HDR, rotation, language, title, and disposition;
+- number and type of streams, codec, display resolution, fps, aspect ratio, bit
+  depth, color/HDR, language, title, and disposition;
 - chapters (count, titles, times);
 - container tags (title, artist, creation time, location, etc.);
 - duration;
@@ -265,8 +268,8 @@ In all of these cases the file is copied unchanged, not converted:
 
 - animated PNGs;
 - PNGs with non-XMP text metadata;
-- videos with rotation, interlacing, multiple video streams, a cover-art
-  stream, or Dolby Vision;
+- videos with interlacing, multiple video streams, a cover-art stream, or
+  Dolby Vision;
 - videos already in AV1, HEVC, or VP9 (to avoid unnecessary re-encoding);
 - videos with HDR mastering-display or content-light metadata that does not
   survive verification;
@@ -344,7 +347,7 @@ Not covered by the automated suite:
   many entries, not with entries over 4 GiB);
 - real RAW/HEIC files, Dolby Vision, and HDR10+ (the fallback paths are
   implemented but have no dedicated fixture);
-- rotated, interlaced, or multi-video-stream real files;
+- interlaced or multi-video-stream real files;
 - SIGINT in the middle of a conversion (verified manually during development,
   not automated);
 - network filesystems, machine suspend/resume, and Windows/macOS.

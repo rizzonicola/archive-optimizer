@@ -517,10 +517,6 @@ class Processor:
                 )
             if videos[0].get("disposition", {}).get("attached_pic"):
                 raise OptimizerError("traccia video usata come copertina: copia invariata")
-            if _rotation(videos[0]) != 0:
-                raise OptimizerError(
-                    "video con rotazione: conversione non sicura, copia invariata"
-                )
             field_order = str(videos[0].get("field_order") or "unknown")
             if field_order not in ("unknown", "progressive"):
                 raise OptimizerError(
@@ -595,7 +591,7 @@ class Processor:
                 metadata += ["-metadata", f"{key}="]
         cmd = [
             t.ffmpeg, "-hide_banner", "-v", "error", "-nostdin",
-            "-noautorotate", "-i", str(local),
+            "-i", str(local),
             "-map", "0",
             *metadata,
             "-map_chapters", "0",
@@ -607,15 +603,20 @@ class Processor:
         pix_fmt = video.get("pix_fmt")
         if pix_fmt and pix_fmt != "unknown":
             cmd += ["-pix_fmt", pix_fmt]
-        for field_name, opt in (
-            ("color_primaries", "-color_primaries"),
-            ("color_transfer", "-color_trc"),
-            ("color_space", "-colorspace"),
-            ("color_range", "-color_range"),
+        # Frame-level colour tags are what libsvtav1 actually reads; the
+        # matching output options are ignored for these files.
+        params = []
+        for field_name, param in (
+            ("color_primaries", "color_primaries"),
+            ("color_transfer", "color_trc"),
+            ("color_space", "colorspace"),
+            ("color_range", "range"),
         ):
             value = video.get(field_name)
             if value and value != "unknown":
-                cmd += [opt, value]
+                params.append(f"{param}={value}")
+        if params:
+            cmd += ["-vf", "setparams=" + ":".join(params)]
         if self.cfg.audio_mode == "opus":
             cmd += ["-c:a", "libopus", "-b:a", self.cfg.opus_bitrate]
         else:
@@ -626,19 +627,6 @@ class Processor:
             cmd += [f"-c:s:{idx}", codec]
         cmd += ["-y", "-f", "matroska", str(tmp)]
         return cmd
-
-
-def _rotation(stream: dict) -> int:
-    try:
-        for item in stream.get("side_data_list") or []:
-            if "rotation" in item:
-                return int(round(float(item["rotation"])))
-    except (TypeError, ValueError):
-        pass
-    try:
-        return int((stream.get("tags") or {}).get("rotate", 0))
-    except (TypeError, ValueError):
-        return 0
 
 
 def _png_is_animated(path: Path) -> bool:

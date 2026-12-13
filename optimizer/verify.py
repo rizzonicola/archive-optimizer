@@ -258,6 +258,7 @@ def ffprobe_json(tools: Tools, path: Path) -> dict:
     proc = run_tool(
         [
             tools.ffprobe, "-v", "error", "-print_format", "json",
+            "-count_packets",
             "-show_format", "-show_streams", "-show_chapters", str(path),
         ],
         timeout=300,
@@ -310,12 +311,16 @@ def _color_fields(stream: dict) -> dict:
     keys = (
         "width", "height", "pix_fmt", "color_range", "color_space",
         "color_transfer", "color_primaries", "sample_aspect_ratio",
-        "display_aspect_ratio", "field_order",
+        "field_order",
     )
     out = {k: stream.get(k) for k in keys if stream.get(k) not in (None, "", "unknown")}
+    # Rotated videos are baked upright during the conversion, so compare the
+    # geometry a viewer sees, not the stored frame dimensions.
+    rotation = _rotation(stream)
+    if rotation % 180 == 90 and out.get("width") and out.get("height"):
+        out["width"], out["height"] = out["height"], out["width"]
     out["bit_depth"] = _bit_depth(stream)
     out["fps"] = round(_fraction(stream.get("avg_frame_rate") or stream.get("r_frame_rate")), 3)
-    out["rotation"] = _rotation(stream)
     return out
 
 
@@ -367,6 +372,7 @@ def video_snapshot(probe: dict) -> dict:
         }
         if s.get("codec_type") == "video":
             entry["color"] = _color_fields(s)
+            entry["packets"] = int(s.get("nb_read_packets") or s.get("nb_frames") or 0)
             entry["hdr"] = [
                 item for item in (s.get("side_data_list") or [])
                 if any(
@@ -417,11 +423,8 @@ def _compare_std_fields(where: str, a: dict, b: dict, ignore: set[str]) -> list[
             continue
         other = b.get(key)
         if key == "fps":
-            if abs(float(value) - float(other or 0)) > 0.01:
+            if abs(float(value) - float(other or 0)) > max(0.05, float(value) * 0.01):
                 problems.append(f"{where}: fps {value} -> {other}")
-        elif key == "rotation":
-            if int(value) != int(other or 0):
-                problems.append(f"{where}: rotazione {value} -> {other}")
         elif key == "hdr":
             if other != value:
                 problems.append(f"{where}: metadati HDR modificati/persi")
@@ -480,6 +483,9 @@ def compare_video(
         ctype = sa.get("codec_type")
         if ctype == "video":
             problems.extend(_compare_std_fields(where, sa.get("color", {}), sb.get("color", {}), set()))
+            packets_a, packets_b = sa.get("packets") or 0, sb.get("packets") or 0
+            if packets_a and packets_b and packets_a != packets_b:
+                problems.append(f"{where}: numero frame {packets_a} -> {packets_b}")
             if sa.get("hdr") != sb.get("hdr"):
                 problems.append(f"{where}: metadati HDR persi")
         elif ctype == "audio":

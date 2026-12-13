@@ -30,9 +30,11 @@ from optimizer.util import (
 )
 from optimizer.verify import (
     PhotoMeta,
+    _compare_std_fields,
     compare_photo_meta,
     png_text_chunks,
     unhandled_png_text_chunks,
+    video_snapshot,
 )
 from archive_optimizer import _validate_paths, parse_args
 
@@ -471,6 +473,33 @@ class TuningTests(unittest.TestCase):
         self.assertEqual(_orientation_from_meta(meta("0")), 1)
         self.assertEqual(_orientation_from_meta(meta("9")), 1)
         self.assertEqual(_orientation_from_meta(PhotoMeta()), 1)
+
+
+class VideoVerifyTests(unittest.TestCase):
+    def test_snapshot_uses_display_geometry_and_packet_count(self):
+        snap = video_snapshot({
+            "streams": [{
+                "index": 1, "codec_type": "video", "codec_name": "h264",
+                "width": 1920, "height": 1080,
+                "avg_frame_rate": "30000/1001",
+                "side_data_list": [{"rotation": -90}],
+                "nb_read_packets": 1003,
+            }],
+            "format": {"duration": "10.0"},
+        })
+        color = snap["streams"][0]["color"]
+        self.assertEqual((color["width"], color["height"]), (1080, 1920))
+        self.assertEqual(snap["streams"][0]["packets"], 1003)
+
+    def test_vfr_rounding_is_tolerated(self):
+        a = {"fps": 29.937, "width": 1080, "height": 1920}
+        b = {"fps": 29.97, "width": 1080, "height": 1920}
+        self.assertEqual(_compare_std_fields("video", a, b, set()), [])
+
+    def test_large_fps_drift_is_reported(self):
+        a = {"fps": 29.937}
+        b = {"fps": 25.0}
+        self.assertTrue(_compare_std_fields("video", a, b, set()))
 
 
 if __name__ == "__main__":
