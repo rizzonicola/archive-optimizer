@@ -457,6 +457,43 @@ h1 {
 .stop:hover { background: var(--danger-soft); }
 .stop:disabled { opacity: 0.5; cursor: wait; }
 
+.run-done {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 12px 14px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  border-radius: 9px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.run-done[data-state="warn"] {
+  color: var(--muted);
+  background: var(--paper-2);
+  border-color: var(--line-strong);
+}
+.run-done-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  color: var(--paper);
+  background: var(--ok);
+  border-radius: 50%;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.run-done[data-state="warn"] .run-done-mark { background: var(--faint); }
+.run-done-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.run-done-copy strong { font-size: 0.82rem; font-weight: 650; }
+.run-done-copy span { color: var(--muted); font-size: 0.74rem; }
+
 .progress-block { margin-top: 22px; }
 .progress-numbers { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 #percent {

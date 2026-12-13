@@ -160,6 +160,7 @@
               <div class="field compact">
                 <label for="jobs">Lavori paralleli</label>
                 <input id="jobs" type="number" min="1" max="64" step="1" value="4">
+                <p class="hint" id="jobsHint"></p>
               </div>
               <div class="field compact">
                 <label for="videoJobs">Video simultanei</label>
@@ -208,6 +209,14 @@
           <p id="runSubtitle">Nessuna elaborazione attiva</p>
         </div>
         <button class="stop" id="stopBtn" type="button" hidden>Interrompi</button>
+      </div>
+
+      <div class="run-done" id="runDone" role="status" hidden>
+        <span class="run-done-mark" aria-hidden="true">✓</span>
+        <div class="run-done-copy">
+          <strong id="runDoneTitle">Elaborazione completata</strong>
+          <span id="runDoneText">Tutti i file sono stati elaborati.</span>
+        </div>
       </div>
 
       <div class="progress-block">

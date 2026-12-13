@@ -169,6 +169,7 @@ function resetRunView() {
   $("currentFile").hidden = true;
   $("currentFile").textContent = "";
   $("summary").hidden = true;
+  $("runDone").hidden = true;
   $("errorBox").hidden = true;
   log.replaceChildren();
   const empty = document.createElement("li");
@@ -276,14 +277,25 @@ function finishRun(code) {
   if (code === 0) {
     status("done", "Completato");
     $("runSubtitle").textContent = dryRun.checked ? "Analisi completata" : "Elaborazione completata";
+    $("runDone").hidden = false;
+    $("runDone").dataset.state = "ok";
+    $("runDoneTitle").textContent = dryRun.checked ? "Analisi completata" : "Ottimizzazione completata";
+    $("runDoneText").textContent =
+      `${$("statConverted").textContent} convertiti · ${$("statCopied").textContent} copiati · nessun errore`;
     return;
   }
   if (code === 2) {
     status("done", "Con avvisi");
     $("runSubtitle").textContent = "Completato: alcuni file non sono stati elaborati.";
+    $("runDone").hidden = false;
+    $("runDone").dataset.state = "warn";
+    $("runDoneTitle").textContent = "Elaborazione completata con avvisi";
+    $("runDoneText").textContent =
+      "Alcuni file non sono stati elaborati: gli originali sono stati conservati.";
     return;
   }
   status("error", "Errore");
+  $("runDone").hidden = true;
   $("runSubtitle").textContent = "Elaborazione non completata";
   if (errorBox.hidden) showError(`L’ottimizzatore è terminato con codice ${code}.`);
 }
@@ -464,6 +476,10 @@ async function init() {
       $("preset").value = String(config.defaults.preset ?? 6);
       $("jxlEffort").value = String(config.defaults.jxl_effort ?? 7);
       $("jobs").value = String(config.defaults.jobs ?? 4);
+      if (config.recommended) {
+        $("jobsHint").textContent =
+          `Consigliato: ${config.recommended.jobs} su ${config.cpu_count} core`;
+      }
       $("videoJobs").value = String(config.defaults.video_jobs ?? 1);
       audioMode.value = config.defaults.audio_mode || "copy";
       opusBitrate.value = config.defaults.opus_bitrate || "160k";
