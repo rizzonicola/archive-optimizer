@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from archive_optimizer import PROFILE_DEFAULTS
+from optimizer.tuning import recommended_jobs
 
 ROOT = Path(__file__).resolve().parent
 CLI = ROOT / "archive_optimizer.py"
@@ -83,7 +84,7 @@ def build_command(cfg: dict) -> list[str]:
         )
     preset = _number(cfg, "preset", 6, 0, 13)
     effort = _number(cfg, "jxl_effort", 7, 1, 10)
-    jobs = _number(cfg, "jobs", 4, 1, 64)
+    jobs = _number(cfg, "jobs", recommended_jobs(), 1, 64)
     video_jobs = _number(cfg, "video_jobs", 1, 1, 16)
     audio_mode = cfg.get("audio_mode", "copy")
     if audio_mode not in ("copy", "opus"):
@@ -291,10 +292,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {
                 "profiles": PROFILE_DEFAULTS,
                 "defaults": {
-                    "preset": 6, "jxl_effort": 7, "jobs": 4,
+                    "preset": 6, "jxl_effort": 7, "jobs": recommended_jobs(),
                     "video_jobs": 1, "audio_mode": "copy",
                     "opus_bitrate": "160k",
                 },
+                "recommended": {
+                    "jobs": recommended_jobs(),
+                    "video_jobs": 1,
+                },
+                "cpu_count": os.cpu_count() or 1,
             })
             return
         if route == "/api/status":

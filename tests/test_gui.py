@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gui
+from optimizer.tuning import recommended_jobs
 
 
 class CommandTests(unittest.TestCase):
@@ -41,6 +42,12 @@ class CommandTests(unittest.TestCase):
                 "profile": "balanced", "photo_quality": 100,
                 "keep_metadata": False,
             })
+
+    def test_jobs_default_is_recommended(self):
+        cmd = gui.build_command({"input": "/tmp/in", "output": "/tmp/out"})
+        self.assertEqual(
+            cmd[cmd.index("--jobs") + 1], str(recommended_jobs()),
+        )
 
     def test_bad_values_are_rejected(self):
         base = {"input": "/tmp/in", "output": "/tmp/out"}
@@ -86,6 +93,13 @@ class ServerTests(unittest.TestCase):
         response.read()
         connection.close()
         self.assertEqual(response.status, 403)
+
+    def test_config_exposes_recommended_jobs(self):
+        status, body = self._request("GET", "/api/config")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["defaults"]["jobs"], recommended_jobs())
+        self.assertEqual(body["recommended"]["jobs"], recommended_jobs())
+        self.assertGreaterEqual(body["cpu_count"], 1)
 
     def test_dry_run_streams_plan_and_exit(self):
         with tempfile.TemporaryDirectory(prefix="opt-gui-") as td:

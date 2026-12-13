@@ -32,6 +32,7 @@ from .util import (
     temp_output,
 )
 from .verify import (
+    PhotoMeta,
     compare_photo_meta,
     compare_video,
     deep_decode_video,
@@ -111,39 +112,29 @@ def _params_json(params: dict) -> str:
 SSIM_MIN = 0.98
 
 
-def _photo_orientation(tools: Tools, path: Path) -> int:
-    if not tools.exiftool:
-        return 1
-    proc = run_tool(
-        [tools.exiftool, "-q", "-q", "-m", "-s", "-s", "-s", "-Orientation#", str(path)],
-        timeout=120,
-    )
-    try:
-        value = int((proc.stdout or "").strip().splitlines()[0])
-    except (IndexError, ValueError):
-        return 1
-    return value if 1 <= value <= 8 else 1
+def _orientation_from_meta(meta: PhotoMeta) -> int:
+    for value in meta.canonical.get("orientation", ()):
+        try:
+            number = int(float(value))
+        except ValueError:
+            continue
+        if 1 <= number <= 8:
+            return number
+    return 1
 
 
 def _strip_photo_metadata(tools: Tools, path: Path, orientation: int) -> None:
     """Remove container metadata; ICC lives in the codestream and is untouched."""
     if not tools.exiftool:
         raise OptimizerError("ExifTool non disponibile: impossibile rimuovere i metadati")
-    run_tool(
-        [
-            tools.exiftool, "-q", "-q", "-m", "-overwrite_original",
-            "-all=", "--icc_profile:all", str(path),
-        ],
-        timeout=120,
-    )
+    cmd = [
+        tools.exiftool, "-q", "-q", "-m", "-overwrite_original",
+        "-all=", "--icc_profile:all",
+    ]
     if orientation != 1:
-        run_tool(
-            [
-                tools.exiftool, "-q", "-q", "-m", "-overwrite_original",
-                f"-Orientation#={orientation}", str(path),
-            ],
-            timeout=120,
-        )
+        cmd.append(f"-Orientation#={orientation}")
+    cmd.append(str(path))
+    run_tool(cmd, timeout=120)
 
 
 class Processor:
@@ -344,7 +335,7 @@ class Processor:
                 "ricostruzione JPEG byte-identica"
             )
         before = read_photo_meta(t, local)
-        orientation = _photo_orientation(t, local)
+        orientation = _orientation_from_meta(before)
         with temp_output(self.cfg.staging_dir, ".jxl") as tmp:
             cmd = [
                 t.cjxl, str(local), str(tmp),
@@ -385,7 +376,7 @@ class Processor:
                     )
                 if after.xmp_present:
                     raise VerificationError("pacchetto XMP ancora presente")
-                if _photo_orientation(t, tmp) != orientation:
+                if _orientation_from_meta(after) != orientation:
                     raise VerificationError("orientamento non conservato")
 
             if entry.kind == "jpeg":
@@ -438,31 +429,41 @@ class Processor:
                 )
 
     def _verify_jpeg_lossy(self, local: Path, jxl: Path, before) -> float:
-        with temp_output(self.cfg.staging_dir, ".png") as decoded, \
-                temp_output(self.cfg.staging_dir, ".icc") as orig_icc:
-            # Decode to display-referred sRGB so SSIM sees the rendered colors;
-            # libjxl re-encodes ICC profiles in its own color encoding, so the
-            # original profile is only available through --orig_icc_out.
-            run_tool(
-                [
-                    self.cfg.tools.djxl, str(jxl), str(decoded),
-                    "--output_format", "png", "--quiet",
-                    "--color_space=RGB_D65_SRG_Per_SRG",
-                    "--orig_icc_out", str(orig_icc),
-                ],
-                timeout=self.cfg.timeout,
-            )
+        t = self.cfg.tools
+        # Direct FFmpeg decoding is faster but not color-managed: it reads the
+        # JXL's native encoding, which can shift SSIM near the threshold when
+        # the source carries an ICC profile. ICC photos keep the sRGB PNG path.
+        if t.jxl_decoder and not before.icc_sha256:
             score = photo_ssim(
-                self.cfg.tools.ffmpeg, local, decoded,  # type: ignore[arg-type]
+                t.ffmpeg, local, jxl,  # type: ignore[arg-type]
             )
-            # libjxl may canonicalize a recognized profile (for example the
-            # phone's own sRGB) while keeping its color meaning; the sRGB SSIM
-            # above is what proves the rendered appearance. Byte equality is
-            # only possible for profiles libjxl stores verbatim.
-            if before.icc_sha256 and (
-                not orig_icc.is_file() or orig_icc.stat().st_size == 0
-            ):
-                raise VerificationError("profilo ICC non conservato")
+        else:
+            with temp_output(self.cfg.staging_dir, ".png") as decoded, \
+                    temp_output(self.cfg.staging_dir, ".icc") as orig_icc:
+                # Decode to display-referred sRGB so SSIM sees the rendered
+                # colors; libjxl re-encodes ICC profiles in its own color
+                # encoding, so the original profile is only available through
+                # --orig_icc_out.
+                run_tool(
+                    [
+                        t.djxl, str(jxl), str(decoded),
+                        "--output_format", "png", "--quiet",
+                        "--color_space=RGB_D65_SRG_Per_SRG",
+                        "--orig_icc_out", str(orig_icc),
+                    ],
+                    timeout=self.cfg.timeout,
+                )
+                score = photo_ssim(
+                    t.ffmpeg, local, decoded,  # type: ignore[arg-type]
+                )
+                # libjxl may canonicalize a recognized profile (for example the
+                # phone's own sRGB) while keeping its color meaning; the sRGB
+                # SSIM above is what proves the rendered appearance. Byte
+                # equality is only possible for profiles libjxl stores verbatim.
+                if before.icc_sha256 and (
+                    not orig_icc.is_file() or orig_icc.stat().st_size == 0
+                ):
+                    raise VerificationError("profilo ICC non conservato")
         if score < SSIM_MIN:
             raise VerificationError(
                 f"qualità visiva insufficiente (SSIM {score:.4f} < {SSIM_MIN})"

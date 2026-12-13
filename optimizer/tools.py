@@ -17,6 +17,7 @@ class Tools:
     ffprobe: str | None = None
     versions: dict[str, str] = field(default_factory=dict)
     encoders: set[str] = field(default_factory=set)
+    decoders: set[str] = field(default_factory=set)
     exiftool_jxl_write: bool = False
     warnings: list[str] = field(default_factory=list)
 
@@ -31,6 +32,10 @@ class Tools:
     @property
     def opus_ready(self) -> bool:
         return self.video_ready and "libopus" in self.encoders
+
+    @property
+    def jxl_decoder(self) -> bool:
+        return bool({"libjxl", "jpegxl"} & self.decoders)
 
     def photo_disabled_reason(self) -> str:
         missing = [
@@ -89,6 +94,16 @@ def detect_tools() -> Tools:
                     t.encoders.add(fields[1])
         except ToolError as exc:
             t.warnings.append(f"impossibile leggere gli encoder FFmpeg: {exc}")
+        try:
+            dec = run_tool(
+                [t.ffmpeg, "-hide_banner", "-decoders"], timeout=30
+            ).stdout
+            for line in dec.splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[0].startswith("V"):
+                    t.decoders.add(fields[1])
+        except ToolError as exc:
+            t.warnings.append(f"impossibile leggere i decoder FFmpeg: {exc}")
 
     if t.exiftool:
         try:

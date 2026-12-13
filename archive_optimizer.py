@@ -34,6 +34,7 @@ from optimizer.report import (
 from optimizer.source import DirSource, Entry, ZipSource
 from optimizer.state import State, new_run_id
 from optimizer.tools import Tools, detect_tools, nix_hint
+from optimizer.tuning import recommended_jobs
 from optimizer.util import (
     Interrupted,
     OptimizerError,
@@ -90,8 +91,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--keep-metadata", action=argparse.BooleanOptionalAction, default=None,
                    help="conserva EXIF, GPS, date e tag (default: dipende dal profilo)")
     p.add_argument("--preset", type=int, default=6, help="preset SVT-AV1 (0-13)")
-    p.add_argument("--jobs", type=_positive, default=min(4, max(1, (os.cpu_count() or 2) // 2)),
-                   help="massimo numero di lavori paralleli")
+    p.add_argument("--jobs", type=_positive, default=recommended_jobs(),
+                   help="massimo numero di lavori paralleli (consigliato: metà delle CPU, max 8)")
     p.add_argument("--video-jobs", type=_positive, default=1,
                    help="massimo numero di conversioni video simultanee")
     p.add_argument("--temp-dir", default=None, help="cartella per estrazioni temporanee")

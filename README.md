@@ -113,6 +113,9 @@ The page exposes:
 - a live progress bar with converted/copied/skipped/failed counts, speed, ETA,
   the current file, a per-file log, errors, and a final size summary.
 
+Parallel jobs start at a recommendation based on the machine's logical CPUs
+(half, capped at 8) and can be changed before starting.
+
 The interface is in Italian. It talks only to the local Python process: the
 filesystem paths never leave the machine, and there is no upload endpoint.
 

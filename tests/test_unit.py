@@ -17,10 +17,12 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from optimizer.planner import build_plan, check_overlap
+from optimizer.processor import _orientation_from_meta
 from optimizer.report import format_summary, render_progress, summarize, write_report
 from optimizer.source import DirSource, Entry, ZipSource, _safe_zip_rel, classify
 from optimizer.state import State, new_run_id
 from optimizer.tools import Tools, detect_tools
+from optimizer.tuning import recommended_jobs
 from optimizer.util import (
     OptimizerError,
     dedupe_name,
@@ -443,6 +445,32 @@ class CliTests(unittest.TestCase):
             ])
             with self.assertRaises(OptimizerError):
                 _validate_paths(ns)
+
+
+class TuningTests(unittest.TestCase):
+    def test_recommended_jobs_follow_cpu_count(self):
+        self.assertEqual(recommended_jobs(1), 1)
+        self.assertEqual(recommended_jobs(2), 1)
+        self.assertEqual(recommended_jobs(4), 2)
+        self.assertEqual(recommended_jobs(8), 4)
+        self.assertEqual(recommended_jobs(16), 8)
+        self.assertEqual(recommended_jobs(32), 8)
+
+    def test_detects_jxl_decoder_name(self):
+        self.assertTrue(Tools(decoders={"libjxl"}).jxl_decoder)
+        self.assertTrue(Tools(decoders={"jpegxl"}).jxl_decoder)
+        self.assertFalse(Tools(decoders={"h264"}).jxl_decoder)
+        self.assertFalse(Tools().jxl_decoder)
+
+    def test_orientation_from_metadata(self):
+        def meta(*values):
+            return PhotoMeta(canonical={"orientation": set(values)})
+
+        self.assertEqual(_orientation_from_meta(meta("6")), 6)
+        self.assertEqual(_orientation_from_meta(meta("6.0")), 6)
+        self.assertEqual(_orientation_from_meta(meta("0")), 1)
+        self.assertEqual(_orientation_from_meta(meta("9")), 1)
+        self.assertEqual(_orientation_from_meta(PhotoMeta()), 1)
 
 
 if __name__ == "__main__":
