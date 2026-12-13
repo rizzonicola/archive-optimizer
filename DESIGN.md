@@ -1,22 +1,18 @@
 ---
-name: Archive Optimizer
-description: A local worksheet for shrinking photo and video archives without touching the originals.
+name: Graphite Signal
+description: A dark, quiet interface language for tools that do precise work.
 colors:
-  goldenrod-bed: "#e6b653"
-  bed-highlight: "#f1cc7c"
-  bed-shadow: "#dba63f"
-  bible-ivory: "#fbf6e7"
-  ivory-sunk: "#f3ebd6"
-  carbon-ink: "#211f18"
-  warm-graphite: "#4a4232"
-  faded-ink: "#73664d"
-  rule: "#dbc9a4"
-  rule-strong: "#c2aa7d"
-  bottle-green: "#1f5a43"
-  bottle-green-deep: "#164331"
-  green-wash: "#e6efe4"
-  vermilion: "#a63a29"
-  vermilion-wash: "#f7e2da"
+  graphite: "#181b1f"
+  graphite-raised: "#22262b"
+  graphite-secondary: "#2a2f35"
+  graphite-sunken: "#1a1e22"
+  text: "#eef2f4"
+  text-muted: "#9aa5ad"
+  text-faint: "#96a1aa"
+  signal-teal: "#2dd4bf"
+  signal-teal-bright: "#5eead4"
+  on-signal: "#081311"
+  failure-coral: "#ff8f85"
 typography:
   display:
     fontFamily: "Adwaita Sans, Noto Sans, system-ui, -apple-system, Segoe UI, sans-serif"
@@ -59,164 +55,245 @@ spacing:
   panel-pad: "21px"
 components:
   button-primary:
-    backgroundColor: "{colors.bottle-green}"
-    textColor: "{colors.bible-ivory}"
+    backgroundColor: "{colors.signal-teal}"
+    textColor: "{colors.on-signal}"
     rounded: "{rounded.button}"
     padding: "13px 15px 13px 18px"
-  button-stop:
-    backgroundColor: "transparent"
-    textColor: "{colors.vermilion}"
-    rounded: "{rounded.alert}"
-    padding: "6px 10px"
+  button-primary-hover:
+    backgroundColor: "{colors.signal-teal-bright}"
+    textColor: "{colors.on-signal}"
+    rounded: "{rounded.button}"
   input:
-    backgroundColor: "{colors.bible-ivory}"
-    textColor: "{colors.carbon-ink}"
+    backgroundColor: "{colors.graphite-sunken}"
+    textColor: "{colors.text}"
     rounded: "{rounded.control}"
     padding: "10px 12px"
   preset-card:
-    backgroundColor: "{colors.bible-ivory}"
-    textColor: "{colors.carbon-ink}"
+    backgroundColor: "{colors.graphite-raised}"
+    textColor: "{colors.text}"
     rounded: "{rounded.card}"
     padding: "13px 13px 12px"
   preset-card-selected:
-    backgroundColor: "{colors.green-wash}"
-    textColor: "{colors.carbon-ink}"
+    backgroundColor: "#243330"
+    textColor: "{colors.text}"
     rounded: "{rounded.card}"
   run-panel:
-    backgroundColor: "{colors.bible-ivory}"
-    textColor: "{colors.carbon-ink}"
+    backgroundColor: "{colors.graphite-raised}"
+    textColor: "{colors.text}"
     rounded: "{rounded.panel}"
     padding: "{spacing.panel-pad}"
 ---
 
-# Design System: Archive Optimizer
+# Design Language: Graphite Signal
 
 ## Overview
 
-**Creative North Star: "The Archive Ledger"**
+**North Star: "The Quiet Instrument."**
 
-The interface is a worksheet laid on a lit light table: warm goldenrod around the edges, opaque ivory sheets for anything the user reads or fills in, and dark green ink for the actions that move the work forward. It should feel like a careful archival tool, not a media player or a cloud dashboard: the archive is a body of records, and the screen is the ledger that proves each record was handled.
+The interface is a dark workbench for precise work. Graphite surfaces recede; the content, the numbers, and the one teal signal carry the attention. It should feel calm, exacting, and local, like a well-made tool that does one job and proves it did the job correctly.
 
-The surface is quiet by default. One green accent carries action, progress, and success; vermilion appears only where something failed or could destroy data. The live ledger on the right stays visible while the user sets up the job, so the page has one hand on the controls and one on the record of what happened.
+Color is functional, not atmospheric. Graphite builds the room. Teal marks the action, the active run, the verified result. Coral appears only when something failed or could be lost. Nothing else competes for attention.
 
 **Key Characteristics:**
-- Saturated goldenrod ground against opaque ivory work surfaces.
-- Carbon text, warm graphite secondary text, hairline tan rules.
-- One sans family with tabular figures and a mono face for paths.
-- A single sticky run panel that turns into the progress and audit surface.
-- Flat surfaces with depth carried by tone and rules, not card shadows.
+- Cool graphite layers, never pure black; text is soft white, never pure white.
+- A single signal teal for action, progress, selection, and success.
+- Failure coral used sparingly and always paired with an explanation.
+- Flat surfaces separated by tone and one-pixel hairlines, not shadows.
+- One workhorse sans for the interface, one mono face for paths and technical values.
+- Motion that confirms a change; never motion that delays one.
 
 ## Colors
 
-A committed warm ground with one ink-green action color and one vermilion failure color.
+The palette is a small set of roles, not a collection of swatches. Use the role, not the nearest-looking color.
 
-### Primary
-- **Bottle Green** (#1f5a43): primary button, selected preset border, progress fill, success state, brand mark. Use it for action and confirmation only.
-- **Bottle Green Deep** (#164331): hover and pressed state of the primary button.
+| Token | Value | Role |
+|---|---|---|
+| Graphite | `#181b1f` | The ground behind everything |
+| Raised Graphite | `#22262b` | Panels and cards that hold content |
+| Secondary Graphite | `#2a2f35` | Insets, secondary surfaces, quiet blocks |
+| Sunken Graphite | `#1a1e22` | Inputs and wells that receive content |
+| Text | `#eef2f4` | Primary copy and values |
+| Muted | `#9aa5ad` | Body copy, labels, explanations |
+| Faint | `#96a1aa` | Tertiary labels and scales |
+| Signal Teal | `#2dd4bf` | Action, progress, selection, success |
+| Bright Teal | `#5eead4` | Hover and emphasis on dark surfaces |
+| On-Signal | `#081311` | Text and icons placed on teal |
+| Failure Coral | `#ff8f85` | Errors, failed files, destructive affordances |
 
-### Neutral
-- **Goldenrod Bed** (#e6b653): page ground, with **Bed Highlight** (#f1cc7c) at the top and **Bed Shadow** (#dba63f) at the bottom.
-- **Bible Ivory** (#fbf6e7): cards, inputs, the run panel, and any surface that holds prose.
-- **Ivory Sunk** (#f3ebd6): metadata strip and other secondary insets.
-- **Carbon Ink** (#211f18): headings and primary values.
-- **Warm Graphite** (#4a4232): body copy, hints, and labels that are not headings.
-- **Faded Ink** (#73664d): tertiary labels and scales on ivory.
-- **Rule** (#dbc9a4) and **Rule Strong** (#c2aa7d): hairlines and input borders.
-
-### Secondary
-- **Vermilion** (#a63a29): failure and destructive affordance only.
-- **Vermilion Wash** (#f7e2da): error alert background.
-- **Green Wash** (#e6efe4): selected preset background.
+Hairlines are `rgba(255, 255, 255, 0.09)`. Control borders are `#66717a` so they remain visible against the sunken input surface. Focus rings are `rgba(45, 212, 191, 0.45)`. The teal wash is `rgba(45, 212, 191, 0.10)`; the coral wash is `rgba(255, 143, 133, 0.10)`.
 
 ### Named Rules
-**The One Accent Rule.** Bottle green owns action, progress, and success. It does not decorate headings, rules, or idle surfaces.
 
-**The Failure Only Rule.** Vermilion is reserved for errors, failed files, and the overwrite warning. It never marks a normal state.
+**The Graphite Room Rule.** The ground is never pure black and the text is never pure white. The interface sits in the room; the work sits on top of it. Build depth with four graphite levels, not with opacity tricks.
 
-**The Light Table Rule.** The saturated goldenrod belongs to the page ground. Any content the user reads closely sits on opaque ivory.
+**The One Signal Rule.** Teal belongs to action, progress, selection, and success. It does not decorate headings, hairlines, idle icons, or body copy. If two things on a screen are teal, one of them is probably wrong.
+
+**The Failure Only Rule.** Coral is reserved for failures, destructive choices, and warnings that can lose data. It never marks a normal or merely inactive state.
+
+**The Contrast Rule.** Body text clears 6:1 against its surface and aims for 7:1; small labels clear 4.5:1; interactive boundaries clear 3:1. Never communicate state with color alone: pair it with text, an icon, or a shape change.
 
 ## Typography
 
-**Display Font:** Adwaita Sans (with Noto Sans, system-ui, and the platform sans fallback)
-**Body Font:** Adwaita Sans (same stack)
-**Label/Mono Font:** Adwaita Mono (with DejaVu Sans Mono and ui-monospace)
+**Interface face:** Adwaita Sans, with Noto Sans, system-ui, and the platform sans fallback. It is a workhorse, not a brand statement.
+**Technical face:** Adwaita Mono, with DejaVu Sans Mono and ui-monospace. Used for filesystem paths, filenames, and technical values that must not be mistaken for prose.
 
-**Character:** A workhorse UI sans with slightly tightened display tracking, paired with a mono face for filesystem paths. Nothing decorative; the typography should disappear into the task.
+**Character:** Neutral, compact, and precise. Weights do the hierarchy work instead of extra typefaces. The display weight is confident but not decorative; the body stays quiet.
 
 ### Hierarchy
-- **Display** (690, clamp(2.25rem, 4.4vw, 3.35rem), 1.03): the page title only. Balanced line breaks.
-- **Title** (660, 1.05rem, 1.4): section headings and the run panel title.
-- **Body** (400, 0.98rem, 1.6, max 58ch): the lede and explanations. Hints drop to 0.76rem.
-- **Label** (600, 0.8rem, 1.4): field labels and tuner labels.
-- **Mono** (400, 0.82rem, 1.4): source and destination paths, current file, and any filename in the log.
+
+- **Display** — 690 weight, `clamp(2.25rem, 4.4vw, 3.35rem)`, line-height 1.03, tracking `-0.035em`. The screen title only. Keep it to two or three lines on a wide screen; let it breathe.
+- **Title** — 660 weight, `1.05rem`, line-height 1.4, tracking `-0.01em`. Section headings and the primary panel title.
+- **Body** — 400 weight, `0.98rem`, line-height 1.6, maximum 58–72 characters. Explanations and ledes.
+- **Label** — 600 weight, `0.8rem`, line-height 1.4. Field labels and compact control headings.
+- **Mono** — 400 weight, `0.82rem`, line-height 1.4. Paths, filenames, and values where character-level accuracy matters.
 
 ### Named Rules
-**The Tabular Rule.** Percentages, counts, sizes, speeds, and times use tabular numerals so they do not jitter while the job runs.
 
-**The Path Rule.** Filesystem paths are always monospaced and may wrap anywhere. Never set a path in the proportional face.
+**The Stable Number Rule.** Every number that changes while work runs uses tabular figures: percentages, counts, sizes, speeds, and times. Numbers must not jitter as they update.
+
+**The Path Rule.** A filesystem path is always monospaced and may wrap anywhere. Never set a path in the proportional face.
+
+**The Sentence Case Rule.** Labels and headings use sentence case. Do not use all caps as a decorative label style.
+
+**The No Hero Type Rule.** There are no serif display faces, no italic accent words, and no oversized decorative numerals. The hierarchy is quiet and functional.
 
 ## Layout
 
-A single worksheet, not a navigation system. The desktop shell is a 1240px maximum-width two-column grid: a flexible form column and a 390px sticky run panel, separated by 44px. The page title and lede sit above the form; settings are divided by hairline rules into path, quality, advanced, and action blocks.
+Work in multiples of four. The rhythm is `4, 8, 12, 18, 26, 38, 58`: tight inside a control, comfortable between fields, generous between sections.
 
-Blocks start 38px apart with 26px of top padding above the rule. Fields sit 18px apart; preset cards and stat cells use a 10px gap. Body copy stays near 58ch. The run panel sticks 24px from the top while the form scrolls.
+### Density
 
-At 1080px the grid collapses to one column and the run panel becomes static below the form. At 720px the shell loses 16px of each side margin, presets and tuners stack, the advanced grid becomes one column, stats become a 2x2 grid, and the primary action goes full width. Type never scales below 16px body; the display clamps down to 2rem.
+- Primary controls and inputs are at least 44px tall.
+- Compact secondary actions are at least 32px tall and keep clear space around them.
+- Fields sit 18px apart; sections start 38px apart with 26px of padding above a hairline.
+- Cards and preset tiles use a 10px gap; a panel uses 21px of internal padding.
+- Body copy stays between 58 and 72 characters; long technical paths may wrap anywhere.
+
+### Composition
+
+A single-task tool is one worksheet, not a navigation system. Use a wide two-column composition: the work column holds the form and the decisions; a narrower proof column holds progress, totals, and the record of what happened. The proof column stays visible on wide windows and follows the form on narrow ones.
+
+On wide screens, the maximum content width is around 1240px: a flexible work column and a roughly 390px proof column, separated by 44px. Below roughly 1080px, collapse to one column. At phone widths, remove the outer 16px margins, stack preset tiles and paired controls, and make the primary action full width.
+
+Alignment is left. Headings, labels, inputs, and prose share one left edge. The proof column may right-align changing numbers so they stay stable, but its labels stay left-aligned. Do not center a working form.
+
+**The Worksheet Rule.** Sections are divided by hairlines, not wrapped in identical cards. A card is a choice; a page full of cards is a template.
+
+**The One Action Rule.** One primary action per screen. It sits at the end of the decision flow, not in a toolbar, and it is the only filled teal button.
 
 ## Elevation & Depth
 
-Flat by default. Depth is tonal: goldenrod ground, ivory surfaces, and sunk ivory for secondary information, separated by 1px rules. The run panel uses a border and a radius, not a shadow. Only the range thumb, the switch knob, and the preset card at rest carry a small 2px shadow to feel physically movable.
+Flat by default. Depth is tonal: the ground is darkest, raised panels are lighter, sunken inputs are darker again. A one-pixel hairline does the separation work that a shadow would do in a less disciplined interface.
+
+No ambient card shadows, no floating panels with soft grey blur, no glassmorphism. The sticky top bar may use a slight blur and a translucent ground so content passing beneath it stays legible; that is the single exception.
 
 ### Shadow Vocabulary
-- **Control lift** (`0 1px 2px rgba(23, 33, 28, 0.18)`): range thumb and switch knob only.
 
-### Named Rules
-**The Flat-by-Default Rule.** No ambient card shadows. A surface earns depth from its tone, border, and position, not from a blur.
+- **Control lift** — `0 1px 2px rgba(0, 0, 0, 0.45)`. Used only under the range thumb and the switch knob, to make a physical control feel movable.
+- **Input well** — `inset 0 1px 2px rgba(0, 0, 0, 0.25)`. A subtle inward depth so a field reads as a place to put something.
+- **Primary highlight** — `inset 0 1px 0 rgba(255, 255, 255, 0.18)`. A one-pixel top light on the teal button; no outer glow.
+- **Live progress** — `0 0 12px rgba(45, 212, 191, 0.35)`. Only on the active progress fill, because it represents live work.
+
+**The Flat-by-Default Rule.** If a surface needs a shadow to be understood, the tonal hierarchy is wrong. Fix the surface, not the shadow.
 
 ## Shapes
 
-Panels use a 14px radius; preset cards and the metadata strip use 11px; the primary button uses 10px; inputs and selects use 9px; alerts and the stop button use 8px. Pills are fully rounded. Borders are always 1px hairlines; there are no heavy outlines. The brand mark is a thin-stroke geometric archive box, drawn to match the 1px rule weight.
+- Panels: 14px radius.
+- Cards and preset tiles: 11px radius.
+- Buttons: 10px radius.
+- Inputs and selects: 9px radius.
+- Alerts and compact stop actions: 8px radius.
+- Pills and progress tracks: fully rounded.
+
+Borders are always one pixel. There are no heavy outlines, double borders, or decorative frames. The focus ring is the only thick line: three pixels in the signal color, offset from the control.
+
+Icons are geometric and thin: 1.5–1.7px strokes on a 20 or 24px grid, with rounded joins. Filled icons are reserved for status marks, such as the completion check. Do not mix icon families; a single small icon set is part of the quiet.
 
 ## Components
 
 ### Buttons
-- **Shape:** 10px radius primary, 8px stop.
-- **Primary:** bottle green ground, ivory label, 19px arrow icon, 13–18px padding, minimum width 250px.
-- **Hover / Focus:** deep green on hover, 1px press translation, 3px green-wash focus ring with 2px offset.
-- **Stop (ghost):** transparent ground, vermilion text and border, wash on hover.
 
-### Presets
-- **Style:** ivory card with 1px rule, 11px radius, name and quality tag on one line, description, and a small savings note.
-- **State:** selected card switches to green wash with a bottle-green border; the native radio is visually hidden but still focusable.
-- **Behavior:** selecting a preset rewrites the photo quality, video CRF, and metadata switch together.
+- **Primary:** teal fill, on-signal text, 10px radius, at least 44px tall, 13px vertical and 18px horizontal padding. It carries one short verb and, when useful, a single arrow. Hover brightens to bright teal; press scales to 0.98. Disabled drops to 55% opacity and stops responding.
+- **Secondary:** transparent or raised-graphite fill with a hairline border. Never teal-filled.
+- **Stop / destructive:** coral text on a transparent ground with a coral hairline; the coral wash appears on hover. It is not a filled red button; destruction should be deliberate, not prominent.
+- **Press feedback:** every pressable control scales to roughly 0.97–0.98 on press. The scale is felt, not seen as a bounce.
+- **Hover:** pointer-only. Touch interfaces never inherit a sticky hover state.
 
-### Inputs / Fields
-- **Style:** ivory ground, 1px rule-strong border, 9px radius, 44px minimum height, 0.9rem text. Paths use the mono face.
-- **Focus:** bottle-green border and a 3px green-wash outline.
-- **Disabled:** 0.55 opacity, not-allowed cursor; used while the job is locked.
+### Inputs and Selects
 
-### Run Panel
-- **Style:** sticky ivory panel with a 14px radius and 21px padding.
-- **Progress:** oversized tabular percentage, file fraction, 9px track with a bottle-green fill and a 350ms ease.
-- **States:** idle, running (pulsing dot), done (green), error (vermilion), interrupted (info wash).
-- **Log:** 60-row capped activity list with a colored dot per file status and a monospaced path.
+Sunken graphite ground, one-pixel `#66717a` border, 9px radius, at least 44px tall. Labels sit above the field; hints sit below in muted text. Paths use the mono face. Focus turns the border teal and adds a three-pixel teal ring; placeholders use the faint text color.
 
-### Metadata Switch
-- **Style:** a 42x24px pill track with an 18px ivory knob; green when on.
-- **Behavior:** disabled and forced on at photo quality 100, because the byte-identical JPEG reconstruction includes metadata by definition.
+### Preset Cards
+
+Three equal radio cards, each with a name, a technical value, a one-line explanation, and a savings cue. They are selectable surfaces, not badges or chips: the description is part of the choice and must stay visible. The selected card uses the teal wash and a teal border; it does not jump, grow, or add a checkmark badge.
+
+### Switch
+
+A 42×24px pill track with an 18px knob. Off is graphite grey with a light knob; on is teal with a dark knob. The whole row is the target, and the label plus description sit to the right. The switch animates its knob and color in 180ms; it never bounces.
+
+### Progress and Counts
+
+An oversized tabular percentage anchors the proof panel, with a file fraction beside it. The track is 9px tall with a teal fill; the fill updates with a 280ms ease-out and a faint live glow. Counts use four compact columns with tabular figures, followed by speed and remaining time. The numbers are the proof; keep them larger than the labels.
+
+### Status and Completion
+
+The status pill pairs a 7px dot with a word: idle is muted, running is teal with a slow pulse, done is teal, error is coral. The completion panel appears once when a run ends: a teal wash, a circular check mark, a strong title, and one line of summary. It stays visible until the next run. Interrupted runs use the neutral surface, not success teal.
+
+### Activity Log
+
+A compact list capped in height and scrolled, never an endless page. Each row has a small status dot, a monospaced path, and muted metadata; failures add one coral line with the reason. Newest work appears at the edge the user is already watching. One row per file is enough; do not repeat the same path in multiple lines.
+
+### Alerts
+
+Errors use the coral wash, coral border, and coral text, with a sentence that says what happened and what to do next. Informational notices use the teal wash. No icon-only errors, no vague "something went wrong," no modal for a failure the user can read in place.
 
 ## Do's and Don'ts
 
-### Do:
-- **Do** keep the run panel visible on desktop; it is the proof surface, not an optional drawer.
-- **Do** use tabular numerals for every number that changes during a run.
-- **Do** keep filesystem paths in the mono face and allow them to wrap.
-- **Do** preserve WCAG AA contrast on goldenrod: use carbon or warm graphite, never faded ink.
-- **Do** keep the primary action the only bottle-green filled button on the page.
+### Do
 
-### Don't:
-- **Don't** add a second saturated accent or a decorative gradient outside the light-table ground.
-- **Don't** use vermilion for anything except failure, destructive actions, and the overwrite warning.
-- **Don't** put body copy directly on goldenrod in faded ink; it fails contrast.
-- **Don't** turn presets into badges or chips; they are the primary quality control and need their descriptions.
-- **Don't** introduce a display serif, editorial masthead, or card shadows; this is a working ledger, not a marketing page.
+- **Do** keep the interface quieter than the content it handles.
+- **Do** treat teal as a signal: action, progress, selection, success.
+- **Do** use tabular figures for every changing number.
+- **Do** keep paths and filenames in the mono face.
+- **Do** separate sections with hairlines and spacing, not card shadows.
+- **Do** keep primary controls at least 44px tall and secondary controls at least 32px.
+- **Do** keep focus rings visible and keyboard order logical.
+- **Do** write direct, specific microcopy; name the thing and the next step.
+- **Do** respect reduced motion: keep color and opacity, remove movement.
+
+### Don't
+
+- **Don't** use pure black, pure white, or a flat `#111` as the room.
+- **Don't** decorate headings, rules, or idle icons with teal.
+- **Don't** use coral for anything except failure, destructive choices, and data-loss warnings.
+- **Don't** add a second accent, gradient buttons, glow on idle elements, or ambient card shadows.
+- **Don't** wrap every section in an identical rounded card.
+- **Don't** use all-caps labels, eyebrow text above every heading, or spaced-out meta strings as decoration.
+- **Don't** animate frequent or keyboard-initiated actions; motion confirms, it does not perform.
+- **Don't** hide an error in a toast when the user needs to read and act on it.
+- **Don't** rely on color alone to distinguish states.
+
+## Motion
+
+Motion is a confirmation layer, not a personality layer.
+
+- **Ease-out** `cubic-bezier(0.23, 1, 0.32, 1)` for elements answering an action: buttons, switches, reveals.
+- **Ease-in-out** `cubic-bezier(0.77, 0, 0.175, 1)` for on-screen movement between two states.
+- **Durations:** press 100–160ms; switch and small state changes 160–180ms; completion and panel reveals 200–280ms. Nothing interactive runs longer than 300ms.
+- **Properties:** prefer transform, opacity, and color. The progress fill and its fixed track are the only place where a width transition is acceptable.
+- **Frequency:** if an action is used many times a day, remove the animation. Keyboard-initiated actions never animate.
+- **Reduced motion:** remove movement and scale; keep short opacity and color changes so state remains legible.
+
+## Voice & Accessibility
+
+The interface speaks plainly and technically. Labels name user concepts, not implementation details. Actions keep the same verb through the flow: a button that says "Avvia ottimizzazione" produces a run that "ottimizzazione completata," not a different metaphor. Errors say what happened, why, and what to do next; they never apologize and never blame the user. No exclamation marks, no marketing adjectives, no vague success messages.
+
+Accessibility is part of the finish, not a later pass:
+
+- Text meets WCAG AA contrast; body copy aims for 7:1.
+- Every interactive element has a visible `:focus-visible` ring and a logical keyboard order.
+- Controls meet minimum target sizes and keep enough spacing to avoid accidental activation.
+- State is never communicated by color alone: a dot always has a word, a failure always has a reason, a selection always has a border and a wash.
+- Layout survives 200% zoom and narrow windows without horizontal scrolling.
+- `prefers-reduced-motion` is honored; hover effects are gated to pointer devices.
+- Native controls stay native where they carry platform expectations; custom chrome does not replace semantics.
