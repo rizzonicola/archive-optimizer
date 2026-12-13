@@ -34,21 +34,55 @@ same settings with a live progress panel.
 
 - Python 3.12 or newer (tested with Python 3.14.10).
 - `cjxl` and `djxl` (libjxl).
-- `exiftool` with JXL write support.
+- `exiftool` with JXL write support (12.23 or newer).
 - FFmpeg with the `libsvtav1` encoder; `libopus` only when using
   `--audio-mode opus`.
 - `ffprobe`.
 
-On NixOS:
+There is no Python package to install: clone the repository and run
+`archive_optimizer.py` with Python 3.12+. Only the external media tools need to
+be present.
+
+### Debian 13+ and Ubuntu 24.04+
+
+```bash
+sudo apt update
+sudo apt install python3 libjxl-tools libimage-exiftool-perl ffmpeg
+```
+
+The distribution FFmpeg includes SVT-AV1 on these releases.
+
+### Fedora
+
+```bash
+sudo dnf install python3 libjxl-utils perl-Image-ExifTool ffmpeg-free
+```
+
+`ffmpeg-free` provides `ffmpeg` and `ffprobe` with the SVT-AV1 encoder.
+
+### Arch Linux and derivatives
+
+```bash
+sudo pacman -S python libjxl perl-image-exiftool ffmpeg
+```
+
+### NixOS and any Linux with Nix
 
 ```bash
 nix shell nixpkgs#python3 nixpkgs#ffmpeg-full nixpkgs#libjxl nixpkgs#exiftool
 ```
 
 `ffmpeg-full` is required because the reduced FFmpeg package may not include
-`libsvtav1`. At startup the tool prints the binaries it found, their versions,
-and whether photo and video conversion are available. If photo or video tools
-are missing, the corresponding files are copied without conversion.
+`libsvtav1`. The same command works on any distribution with Nix installed.
+
+### Other distributions
+
+Install Python 3.12+, the libjxl command-line tools (`cjxl`, `djxl`), ExifTool,
+and an FFmpeg build with `libsvtav1`, then clone the repository and run
+`python3 archive_optimizer.py`. At startup the tool prints the binaries it
+found, their versions, and whether photo and video conversion are available. If
+photo or video tools are missing, the corresponding files are copied without
+conversion.
 
 Versions used for testing: libjxl 0.13.0, FFmpeg 9.0.2 (with SVT-AV1 4.1.0 and
 libopus), ExifTool 13.60, on NixOS 26.11.
@@ -56,6 +90,8 @@ libopus), ExifTool 13.60, on NixOS 26.11.
 ## Quick start
 
 ```bash
+git clone https://github.com/rizzonicola/archive-optimizer.git
+cd archive-optimizer
 python3 archive_optimizer.py \
   --input /path/to/archive \
   --output /path/to/optimized \
