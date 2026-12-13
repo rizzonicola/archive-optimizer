@@ -243,6 +243,10 @@ The status pill pairs a 7px dot with a word: idle is muted, running is teal with
 
 A compact list capped in height and scrolled, never an endless page. Each row has a small status dot, a monospaced path, and muted metadata; failures add one coral line with the reason. Newest work appears at the edge the user is already watching. One row per file is enough; do not repeat the same path in multiple lines.
 
+### Info Footer
+
+A quiet page footer separated by a hairline: a title, one line of context, then three columns for the project, the open-source credits, and the privacy note. Links use the body text color with a hairline underline that turns teal on hover; license labels are small, faint, and right-aligned. It is the only place where the tool talks about itself.
+
 ### Alerts
 
 Errors use the coral wash, coral border, and coral text, with a sentence that says what happened and what to do next. Informational notices use the teal wash. No icon-only errors, no vague "something went wrong," no modal for a failure the user can read in place.
