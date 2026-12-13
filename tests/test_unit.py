@@ -1,0 +1,449 @@
+"""Fast, tool-independent unit tests."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import io
+import os
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from optimizer.planner import build_plan, check_overlap
+from optimizer.report import format_summary, render_progress, summarize, write_report
+from optimizer.source import DirSource, Entry, ZipSource, _safe_zip_rel, classify
+from optimizer.state import State, new_run_id
+from optimizer.tools import Tools, detect_tools
+from optimizer.util import (
+    OptimizerError,
+    dedupe_name,
+    output_lock,
+)
+from optimizer.verify import (
+    PhotoMeta,
+    compare_photo_meta,
+    png_text_chunks,
+    unhandled_png_text_chunks,
+)
+from archive_optimizer import _validate_paths, parse_args
+
+READY_TOOLS = Tools(
+    cjxl="/bin/cjxl", djxl="/bin/djxl", exiftool="/bin/exiftool",
+    ffmpeg="/bin/ffmpeg", ffprobe="/bin/ffprobe",
+    encoders={"libsvtav1", "libopus"},
+)
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+    "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(data)) + kind + data
+        + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    )
+
+
+def _png_with_chunks(chunks: list[tuple[bytes, bytes]]) -> bytes:
+    assert PNG_1X1[:8] == b"\x89PNG\r\n\x1a\n"
+    assert PNG_1X1[-12:-8] == b"\0\0\0\0" and PNG_1X1[-8:-4] == b"IEND"
+    return PNG_1X1[:-12] + b"".join(
+        _png_chunk(kind, data) for kind, data in chunks
+    ) + PNG_1X1[-12:]
+
+
+class ZipPathTests(unittest.TestCase):
+    def test_safe_names(self):
+        self.assertEqual(_safe_zip_rel("Viaggio/Perché 😀.jpg"), ("Viaggio/Perché 😀.jpg", False))
+        self.assertEqual(_safe_zip_rel("a\\b\\"), ("a/b", True))
+        self.assertEqual(_safe_zip_rel("./a//b.txt"), ("a/b.txt", False))
+
+    def test_rejects_unsafe(self):
+        for raw in ("../evil", "a/../../evil", "/abs", "C:\\x", "a\0b", "/"):
+            with self.subTest(raw=raw), self.assertRaises(OptimizerError):
+                _safe_zip_rel(raw)
+
+    def test_classify(self):
+        self.assertEqual(classify("A.JPG"), "jpeg")
+        self.assertEqual(classify("A.jpe"), "jpeg")
+        self.assertEqual(classify("a.json"), "json")
+        self.assertEqual(classify("a.MP4"), "video")
+        self.assertEqual(classify("a.txt"), "other")
+
+
+class PlannerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.src = self.root / "in"
+        self.out = self.root / "out"
+        self.src.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _plan(self, **kwargs):
+        source = DirSource(self.src)
+        try:
+            return build_plan(
+                source, self.out, READY_TOOLS,
+                overwrite=kwargs.get("overwrite", False),
+                owned_paths=kwargs.get("owned", set()),
+                sample=kwargs.get("sample"),
+                audio_mode=kwargs.get("audio_mode", "copy"),
+            )
+        finally:
+            source.close()
+
+    def test_photo_target_collides_with_source_directory(self):
+        (self.src / "photo.jpg").write_bytes(b"jpeg")
+        (self.src / "photo.jxl").mkdir()
+        (self.src / "photo.jxl" / "keep.txt").write_bytes(b"x")
+        plan = self._plan()
+        photo = next(e for e in plan.entries if e.rel == "photo.jpg")
+        self.assertEqual(photo.planned_action, "copy")
+        self.assertIn("directory", photo.plan_reason)
+
+    def test_photo_target_collides_with_file(self):
+        (self.src / "photo.jpg").write_bytes(b"jpeg")
+        (self.src / "photo.jxl").write_bytes(b"already")
+        plan = self._plan()
+        photo = next(e for e in plan.entries if e.rel == "photo.jpg")
+        self.assertEqual(photo.planned_action, "copy")
+        self.assertIn("occupato", photo.plan_reason)
+
+    def test_existing_output_is_not_overwritten(self):
+        (self.src / "photo.jpg").write_bytes(b"jpeg")
+        self.out.mkdir()
+        (self.out / "photo.jxl").write_bytes(b"old")
+        plan = self._plan()
+        photo = next(e for e in plan.entries if e.rel == "photo.jpg")
+        self.assertEqual(photo.planned_action, "copy")
+
+    def test_owned_output_can_be_resumed(self):
+        (self.src / "photo.jpg").write_bytes(b"jpeg")
+        self.out.mkdir()
+        (self.out / "photo.jxl").write_bytes(b"old")
+        plan = self._plan(owned={"photo.jxl"})
+        photo = next(e for e in plan.entries if e.rel == "photo.jpg")
+        self.assertEqual(photo.planned_action, "convert")
+
+    def test_sample_limits_entries(self):
+        for i in range(3):
+            (self.src / f"{i}.txt").write_text(str(i))
+        plan = self._plan(sample=2)
+        self.assertEqual(len(plan.entries), 2)
+        self.assertEqual(plan.total_entries, 3)
+
+    def test_missing_tools_fall_back_to_copy(self):
+        (self.src / "photo.jpg").write_bytes(b"jpeg")
+        source = DirSource(self.src)
+        try:
+            plan = build_plan(
+                source, self.out, Tools(), overwrite=False, owned_paths=set(),
+                sample=None, audio_mode="copy",
+            )
+        finally:
+            source.close()
+        self.assertEqual(plan.entries[0].planned_action, "copy")
+        self.assertIn("mancanti", plan.entries[0].plan_reason)
+
+    def test_check_overlap(self):
+        with self.assertRaises(OptimizerError):
+            check_overlap(self.src, self.src)
+        with self.assertRaises(OptimizerError):
+            check_overlap(self.src, self.src / "sub")
+        with self.assertRaises(OptimizerError):
+            check_overlap(self.src, self.root)
+        check_overlap(self.src, self.out)
+
+
+class ZipSourceTests(unittest.TestCase):
+    def test_duplicate_entries_and_unicode(self):
+        from tests.helpers import make_zip_archive
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.zip"
+            make_zip_archive(path, {
+                "Viaggio/Perché 😀.json": b'{"x":1}',
+                "a.json": b'{"a":1}',
+            })
+            import zipfile
+            with zipfile.ZipFile(path, "a") as z:
+                z.writestr("a.json", b'{"a":2}')
+                z.writestr("Vuota/", b"")
+            source = ZipSource(path)
+            try:
+                self.assertEqual(len(source.entries), 3)
+                dup = [e for e in source.entries if e.rel == "a.json"]
+                self.assertEqual([e.duplicate for e in dup], [0, 1])
+                self.assertIn("Vuota", source.directories)
+                self.assertTrue(any("Perché" in e.rel for e in source.entries))
+            finally:
+                source.close()
+
+    def test_file_directory_collision_rejected(self):
+        from tests.helpers import make_zip_archive
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.zip"
+            make_zip_archive(path, {"a": b"file", "a/b": b"nested"})
+            with self.assertRaises(OptimizerError):
+                ZipSource(path)
+
+    def test_zip_slip_rejected(self):
+        from tests.helpers import make_zip_archive
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.zip"
+            make_zip_archive(path, {"../evil.txt": b"x"})
+            with self.assertRaises(OptimizerError):
+                ZipSource(path)
+
+
+class MetadataUnitTests(unittest.TestCase):
+    def test_png_text_chunks_are_exposed_but_xmp_is_not(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.png"
+            path.write_bytes(_png_with_chunks([
+                (b"tEXt", b"Author\0Jane"),
+                (b"tEXt", b"XML:com.adobe.xmp\0<xmp/>"),
+                (b"zTXt", b"ZKey\0\0" + zlib.compress(b"compressed")),
+                (b"iTXt", b"Unicode\0\0\0it\0chiave\0valore"),
+            ]))
+            self.assertEqual(
+                png_text_chunks(path),
+                {"Author": "Jane", "ZKey": "compressed", "Unicode": "valore"},
+            )
+
+    def test_png_text_chunks_malformed_is_not_silently_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.png"
+            bad = _png_chunk(b"zTXt", b"Key\0\0not-zlib")
+            path.write_bytes(PNG_1X1[:-12] + bad + PNG_1X1[-12:])
+            self.assertIn("__metadati_png_illeggibili__", png_text_chunks(path))
+
+    def test_png_text_chunks_with_exif_counterpart_are_allowed(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.png"
+            path.write_bytes(_png_with_chunks([
+                (b"tEXt", b"Artist\0Jane"),
+                (b"tEXt", b"create-date\x002024:05:06 07:08:09"),
+                (b"tEXt", b"CustomKey\0value"),
+                (b"tEXt", b"Software\0Tool 1.0"),
+            ]))
+            self.assertEqual(
+                set(unhandled_png_text_chunks(path)),
+                {"CustomKey", "Software"},
+            )
+
+    def test_compare_photo_meta(self):
+        before = PhotoMeta(canonical={
+            "datetimeoriginal": {"2024:05:06 07:08:09"},
+            "gpslatitude": {"45.4642"},
+            "artist": {"Jane"},
+        })
+        after = PhotoMeta(canonical={
+            "datetimeoriginal": {"2024:05:06 07:08:09"},
+            "gpslatitude": {"45.464200"},
+            "artist": {"Jane"},
+        })
+        self.assertEqual(compare_photo_meta(before, after), "")
+        after.canonical["artist"] = {"Other"}
+        self.assertIn("artist", compare_photo_meta(before, after))
+
+    def test_strict_metadata(self):
+        before = PhotoMeta(
+            exif_all={"make": "TestCam"}, xmp_present=True,
+            canonical={"make": {"TestCam"}},
+        )
+        after = PhotoMeta(canonical={"make": {"TestCam"}}, xmp_present=False)
+        self.assertEqual(compare_photo_meta(before, after), "")
+        self.assertIn("XMP", compare_photo_meta(before, after, strict=True))
+        self.assertIn("make", compare_photo_meta(before, after, strict=True))
+
+
+class StateTests(unittest.TestCase):
+    def test_state_roundtrip_and_resume(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "state.sqlite3"
+            state = State(db)
+            run = new_run_id()
+            state.start_run(run, "/in", "/out", {"x": 1})
+            entry = Entry(key="a", rel="a.json", size=2, kind="json")
+            state.save(
+                run, entry, src_fingerprint="fp", dest_rel="a.json",
+                operation="copy_json", status="copied", src_sha256="aa",
+                dest_size=2, dest_sha256="aa", params={},
+                verification="sha256_ok",
+            )
+            self.assertEqual(state.find_resume_run("/in", "/out")["run_id"], run)
+            self.assertEqual(state.records(run)["a"]["status"], "copied")
+            self.assertEqual(state.owned_paths(run), {"a.json"})
+            self.assertEqual(len(state.report_rows(run)), 1)
+            state.finish_run(run, "finished")
+            state.close()
+
+
+class ReportTests(unittest.TestCase):
+    def test_report_and_summary(self):
+        rows = [{
+            "rel": "a.jpg", "dest_rel": "a.jxl", "kind": "jpeg",
+            "operation": "convert_photo_jxl", "status": "converted",
+            "src_size": 100, "dest_size": 60, "verification": "ok",
+            "reason": "", "error": "", "src_sha256": "aa", "dest_sha256": "bb",
+            "updated_at": "now",
+        }]
+        summary = summarize(rows, 2.0)
+        self.assertEqual((summary["converted"], summary["saved"]), (1, 40))
+        self.assertIn("40 B", format_summary(summary))
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "r.csv"
+            write_report(path, rows)
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("saved_percent", text)
+            self.assertIn("40.00", text)
+
+    def test_render_progress_bar(self):
+        line = render_progress(
+            1, 2, converted=1, copied=0, skipped=0, failed=0,
+            speed=1024, eta=5, width=10, tty=True,
+        )
+        self.assertIn("[#####-----]", line)
+        self.assertIn("50%", line)
+        self.assertIn("1/2", line)
+        plain = render_progress(
+            1, 2, converted=1, copied=0, skipped=0, failed=0,
+            speed=1024, eta=5, tty=False,
+        )
+        self.assertIn("[1/2]", plain)
+        self.assertNotIn("#####", plain)
+
+
+class UtilTests(unittest.TestCase):
+    def test_dedupe_name(self):
+        self.assertEqual(dedupe_name("a.json", 1), "a.dup1.json")
+        self.assertEqual(dedupe_name("dir/a.b.c", 2), "dir/a.b.dup2.c")
+        self.assertEqual(dedupe_name("README", 1), "README.dup1")
+
+    def test_output_lock_excludes_second_writer(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "out"
+            with output_lock(root):
+                with self.assertRaises(OptimizerError):
+                    with output_lock(root):
+                        pass
+            self.assertFalse((root / ".opt-lock").exists())
+            with output_lock(root):
+                pass
+
+    def test_detect_tools_with_empty_path(self):
+        with mock.patch.dict(os.environ, {"PATH": ""}):
+            tools = detect_tools()
+        self.assertFalse(tools.photo_ready)
+        self.assertFalse(tools.video_ready)
+
+
+class CliTests(unittest.TestCase):
+    def test_profile_crf_defaults(self):
+        base = ["--input", "in", "--output", "out"]
+        self.assertEqual(parse_args(base).crf, 28)
+        self.assertEqual(parse_args(base).photo_quality, 88)
+        self.assertFalse(parse_args(base).keep_metadata)
+        archive = parse_args(base + ["--profile", "archive"])
+        self.assertEqual((archive.crf, archive.photo_quality), (20, 100))
+        self.assertTrue(archive.keep_metadata)
+        compact = parse_args(base + ["--profile", "compact"])
+        self.assertEqual((compact.crf, compact.photo_quality), (32, 82))
+        self.assertEqual(parse_args(base + ["--crf", "18"]).crf, 18)
+        self.assertEqual(parse_args(base + ["--photo-quality", "70"]).photo_quality, 70)
+        self.assertTrue(parse_args(base + ["--keep-metadata"]).keep_metadata)
+
+    def test_lossless_photo_requires_metadata(self):
+        base = [
+            "--input", "in", "--output", "out",
+            "--photo-quality", "100", "--no-keep-metadata",
+        ]
+        with contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            parse_args(base)
+
+    def test_invalid_numbers(self):
+        base = ["--input", "in", "--output", "out"]
+        for extra in (["--crf", "64"], ["--preset", "14"],
+                      ["--jxl-effort", "0"], ["--jobs", "0"]):
+            with self.subTest(extra=extra), \
+                    contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                parse_args(base + extra)
+
+    def test_path_safety(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "src"
+            src.mkdir()
+            (src / "a.json").write_text("{}")
+            out = root / "out"
+            ns = parse_args([
+                "--input", str(src), "--output", str(out),
+                "--state-db", str(src / "state.db"),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+            ns = parse_args([
+                "--input", str(src), "--output", str(out),
+                "--report", str(src / "r.csv"),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+            ns = parse_args([
+                "--input", str(src), "--output", str(src / "out"),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+            ns = parse_args([
+                "--input", str(src), "--output", str(root),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+            ns = parse_args([
+                "--input", str(src), "--output", str(out),
+                "--temp-dir", str(src / "tmp"),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+
+            archive = root / "archive.zip"
+            archive.write_bytes(b"PK\x05\x06" + b"\0" * 18)
+            ns = parse_args(["--input", str(archive), "--output", str(root)])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+
+            state_dir = root / "state-dir"
+            state_dir.mkdir()
+            ns = parse_args([
+                "--input", str(src), "--output", str(out),
+                "--state-db", str(state_dir),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+
+            ns = parse_args([
+                "--input", str(src), "--output", str(out),
+                "--report", str(state_dir),
+            ])
+            with self.assertRaises(OptimizerError):
+                _validate_paths(ns)
+
+
+if __name__ == "__main__":
+    unittest.main()

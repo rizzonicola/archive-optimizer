@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Archivio — ottimizzatore locale</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Archivio, ottimizzatore locale">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M6 8.5 16 3l10 5.5v15L16 29 6 23.5z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M6 8.5 16 14l10-5.5M16 14v15" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M11 5.8 21 11.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        </svg>
+        <span class="brand-copy">
+          <span class="brand-name">Archivio</span>
+          <span class="brand-sub">ottimizzatore locale</span>
+        </span>
+      </a>
+      <div class="topbar-meta">
+        <span class="privacy">Nessun upload</span>
+        <span class="status" id="runStatus" data-state="idle">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="statusText">Pronto</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="worksheet" aria-labelledby="pageTitle">
+      <div class="masthead">
+        <div class="masthead-copy">
+          <h1 id="pageTitle">Riduci l’archivio,<br>senza toccare gli originali.</h1>
+          <p class="lede">Foto in JPEG XL, video in AV1. Ogni conversione viene decodificata e verificata: se il risultato non è più piccolo o non è sicuro, resta l’originale.</p>
+        </div>
+        <p class="assurance">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.5 19 6v5.5c0 4.4-2.8 7.7-7 9-4.2-1.3-7-4.6-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+            <path d="m9 12 2.1 2.1L15.4 10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+          <span>Origine in sola lettura<br><strong>verifica indipendente</strong></span>
+        </p>
+      </div>
+
+      <form id="form" novalidate>
+        <section class="block" aria-labelledby="pathsTitle">
+          <div class="block-head">
+            <h2 id="pathsTitle">Origine e destinazione</h2>
+            <p>La destinazione deve essere una cartella diversa e vuota o già usata per questo archivio.</p>
+          </div>
+          <div class="field">
+            <label for="input">Cartella o archivio ZIP di origine</label>
+            <input id="input" name="input" type="text" autocomplete="off" spellcheck="false"
+                   placeholder="/home/user/Photos/Takeout" required>
+            <p class="hint">Puoi indicare una cartella oppure un file <code>.zip</code>. I file JSON e gli altri formati restano invariati.</p>
+          </div>
+          <div class="field">
+            <label for="output">Cartella di destinazione</label>
+            <input id="output" name="output" type="text" autocomplete="off" spellcheck="false"
+                   placeholder="/home/user/Photos/Optimized" required>
+            <p class="hint">Qui viene creato un mirror ottimizzato. L’origine non viene mai modificata.</p>
+          </div>
+        </section>
+
+        <section class="block" aria-labelledby="qualityTitle">
+          <div class="block-head">
+            <h2 id="qualityTitle">Quanto comprimere</h2>
+            <p>I preset aggiornano foto, video e metadati. Poi puoi rifinire i due controlli.</p>
+          </div>
+
+          <div class="presets" role="radiogroup" aria-labelledby="qualityTitle">
+            <label class="preset">
+              <input type="radio" name="profile" value="archive">
+              <span class="preset-body">
+                <span class="preset-top"><span class="preset-name">Lossless</span><span class="preset-tag" data-preset-tag="archive">q100 · CRF 20</span></span>
+                <span class="preset-desc">JPEG ricostruito identico. Metadati e GPS restano.</span>
+                <span class="preset-size">Risparmio minore</span>
+              </span>
+            </label>
+            <label class="preset">
+              <input type="radio" name="profile" value="balanced" checked>
+              <span class="preset-body">
+                <span class="preset-top"><span class="preset-name">Consigliato</span><span class="preset-tag" data-preset-tag="balanced">q88 · CRF 28</span></span>
+                <span class="preset-desc">Resa quasi identica a occhio nudo. Metadati rimossi.</span>
+                <span class="preset-size">Equilibrato</span>
+              </span>
+            </label>
+            <label class="preset">
+              <input type="radio" name="profile" value="compact">
+              <span class="preset-body">
+                <span class="preset-top"><span class="preset-name">Compatto</span><span class="preset-tag" data-preset-tag="compact">q82 · CRF 32</span></span>
+                <span class="preset-desc">Più spazio, qualità ancora alta per archivi personali.</span>
+                <span class="preset-size">Massimo risparmio</span>
+              </span>
+            </label>
+          </div>
+
+          <div class="tuners">
+            <div class="tuner">
+              <div class="tuner-head">
+                <label for="photoQuality">Foto · qualità JPEG XL</label>
+                <output id="photoValue" for="photoQuality">q88</output>
+              </div>
+              <input type="range" id="photoQuality" min="60" max="100" step="1" value="88">
+              <div class="tuner-scale"><span>60 · più spazio</span><span>100 · lossless</span></div>
+              <p class="tuner-note" id="photoNote">A occhio nudo la differenza è minima; lo spazio risparmiato è netto.</p>
+            </div>
+            <div class="tuner">
+              <div class="tuner-head">
+                <label for="videoCrf">Video · CRF AV1</label>
+                <output id="videoValue" for="videoCrf">28</output>
+              </div>
+              <input type="range" id="videoCrf" min="18" max="40" step="1" value="28">
+              <div class="tuner-scale"><span>18 · più fedele</span><span>40 · più piccolo</span></div>
+              <p class="tuner-note" id="videoNote">L’audio viene copiato senza ricodifica. CRF più alto = file più piccolo.</p>
+            </div>
+          </div>
+
+          <label class="metadata" for="keepMetadata">
+            <span class="switch">
+              <input type="checkbox" id="keepMetadata">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+            <span class="metadata-copy">
+              <span class="metadata-title">Conserva i metadati</span>
+              <span class="metadata-desc">EXIF, GPS, date, fotocamera e tag personali. Profilo ICC e orientamento restano sempre, anche a metadati spenti.</span>
+            </span>
+          </label>
+        </section>
+
+        <details class="advanced">
+          <summary>
+            <span>Impostazioni avanzate</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+          </summary>
+          <div class="advanced-body">
+            <div class="advanced-grid">
+              <div class="field compact">
+                <label for="preset">Preset SVT-AV1</label>
+                <select id="preset">
+                  <option value="0">0 · massima qualità</option>
+                  <option value="2">2</option>
+                  <option value="4">4</option>
+                  <option value="6" selected>6 · consigliato</option>
+                  <option value="8">8 · più veloce</option>
+                  <option value="10">10</option>
+                  <option value="12">12 · massima velocità</option>
+                </select>
+              </div>
+              <div class="field compact">
+                <label for="jxlEffort">Sforzo JPEG XL</label>
+                <input id="jxlEffort" type="number" min="1" max="10" step="1" value="7">
+              </div>
+              <div class="field compact">
+                <label for="jobs">Lavori paralleli</label>
+                <input id="jobs" type="number" min="1" max="64" step="1" value="4">
+              </div>
+              <div class="field compact">
+                <label for="videoJobs">Video simultanei</label>
+                <input id="videoJobs" type="number" min="1" max="16" step="1" value="1">
+              </div>
+              <div class="field compact">
+                <label for="audioMode">Audio</label>
+                <select id="audioMode">
+                  <option value="copy" selected>Copia invariata</option>
+                  <option value="opus">Converti in Opus</option>
+                </select>
+              </div>
+              <div class="field compact">
+                <label for="opusBitrate">Bitrate Opus</label>
+                <select id="opusBitrate" disabled>
+                  <option value="96k">96k</option>
+                  <option value="128k">128k</option>
+                  <option value="160k" selected>160k</option>
+                  <option value="192k">192k</option>
+                </select>
+              </div>
+            </div>
+            <div class="check-list">
+              <label class="check"><input type="checkbox" id="verify"> <span>Verifica approfondita dei metadati e dei pixel</span></label>
+              <label class="check"><input type="checkbox" id="resume"> <span>Riprendi un lavoro interrotto</span></label>
+              <label class="check"><input type="checkbox" id="dryRun"> <span>Solo analisi, senza convertire</span></label>
+              <label class="check check-danger"><input type="checkbox" id="overwrite"> <span>Sovrascrivi file già presenti in destinazione</span></label>
+            </div>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button class="primary" id="startBtn" type="submit">
+            <span>Avvia ottimizzazione</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4.5-4.5L15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+          </button>
+          <p class="action-note">L’operazione può durare a lungo. Puoi interromperla e riprenderla con il database di stato.</p>
+        </div>
+      </form>
+    </section>
+
+    <aside class="run-panel" aria-labelledby="runTitle">
+      <div class="run-top">
+        <div>
+          <h2 id="runTitle">Avanzamento</h2>
+          <p id="runSubtitle">Nessuna elaborazione attiva</p>
+        </div>
+        <button class="stop" id="stopBtn" type="button" hidden>Interrompi</button>
+      </div>
+
+      <div class="progress-block">
+        <div class="progress-numbers">
+          <span id="percent">0%</span>
+          <span id="fraction">0 / 0 file</span>
+        </div>
+        <div class="bar" id="progressBar" role="progressbar" aria-labelledby="runTitle"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="barFill"></span>
+        </div>
+      </div>
+
+      <dl class="stats">
+        <div><dt>Convertiti</dt><dd id="statConverted">0</dd></div>
+        <div><dt>Copiati</dt><dd id="statCopied">0</dd></div>
+        <div><dt>Già fatti</dt><dd id="statSkipped">0</dd></div>
+        <div><dt>Falliti</dt><dd id="statFailed">0</dd></div>
+      </dl>
+      <div class="run-meta">
+        <span>Velocità <strong id="speed">—</strong></span>
+        <span>Rimanente <strong id="eta">—</strong></span>
+      </div>
+
+      <p class="current-file" id="currentFile" hidden></p>
+      <div class="alert" id="errorBox" role="alert" hidden></div>
+
+      <section class="summary" id="summary" aria-live="polite" hidden>
+        <h3>Risultato</h3>
+        <div class="summary-grid">
+          <div><span>Origine elaborata</span><strong id="sumSource">—</strong></div>
+          <div><span>Risultato</span><strong id="sumDest">—</strong></div>
+          <div class="saved"><span>Risparmio</span><strong id="sumSaved">—</strong></div>
+        </div>
+        <p class="summary-foot" id="sumFoot"></p>
+      </section>
+
+      <section class="activity">
+        <div class="activity-head">
+          <h3>Attività</h3>
+          <span id="activityCount"></span>
+        </div>
+        <ol class="log" id="log" aria-live="polite">
+          <li class="log-empty">Qui compaiono i file elaborati e gli eventuali errori.</li>
+        </ol>
+      </section>
+
+      <p class="panel-foot">Report CSV e stato di ripresa restano su questo computer.</p>
+    </aside>
+  </main>
+</body>
+</html>

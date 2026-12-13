@@ -1,0 +1,6 @@
+source,destination,kind,operation,status,source_size,dest_size,saved_bytes,saved_percent,metadata_verification,reason,error,source_sha256,dest_sha256,updated_at
+Family/IMG_002.png,Family/IMG_002.jxl,png,convert_photo_jxl,converted,35456,24504,10952,30.89,lossless+metadata+icc,,,,ac2bf7e5abb4cf420b682b5c435549cb53622beb869a1d89e3886a760d54a4df,2026-12-13T00:34:05+00:00
+Trip/IMG_001.jpg,Trip/IMG_001.jxl,jpeg,convert_photo_jxl,converted,64433,36361,28072,43.57,lossless+metadata+icc,,,cff655131dcbf3c98c6259b85a6a9033d2d5eaeb863c4d244bfb43ba98f4ac94,6ec1970b7558489e0ddd7bbf838e92c311da422b5962c9d919766856d890da4e,2026-12-13T00:34:05+00:00
+Trip/IMG_001.json,Trip/IMG_001.json,json,copy_json,copied,22,22,0,0.00,sha256_ok,,,41d27627685da0f0b1ceed25c8c827127e6bf3d7cfa1e6dd4254aed20d565271,41d27627685da0f0b1ceed25c8c827127e6bf3d7cfa1e6dd4254aed20d565271,2026-12-13T00:34:05+00:00
+Video/Clip.mp4,Video/Clip.mkv,video,convert_video_av1,converted,259179,226171,33008,12.74,streams+metadata+decode,,,,b7e7df59f984ba5f8a11a91d5018d5b0d0246135a6d7a616857a6402443a58cc,2026-12-13T00:34:05+00:00
+document.pdf,document.pdf,other,copy_unchanged,copied,13,13,0,0.00,sha256_ok,,,363cffafd0c3c38022477f0ff19963fe764cedd929319d9da04848a388e0e3ec,363cffafd0c3c38022477f0ff19963fe764cedd929319d9da04848a388e0e3ec,2026-12-13T00:34:05+00:00

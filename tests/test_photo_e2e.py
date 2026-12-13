@@ -1,0 +1,284 @@
+"""Real JPEG XL / PNG integration tests."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tests.helpers import (
+    add_photo_metadata,
+    decode_jpeg,
+    decode_png,
+    find_srgb_icc,
+    make_jpeg,
+    make_png,
+    photo_tools,
+    raw_pixel_hash,
+    read_report,
+    run_cli,
+    run_ok,
+    sha256,
+    tree_state,
+)
+
+BLANK_ENV = {"PATH": ""}
+
+
+def photo_meta(path: Path) -> dict:
+    proc = subprocess.run(
+        ["exiftool", "-j", "-G1", "-a", "-s", "-n", str(path)],
+        capture_output=True, text=True, timeout=120,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr)
+    return json.loads(proc.stdout)[0]
+
+
+def icc_bytes(path: Path) -> bytes:
+    proc = subprocess.run(
+        ["exiftool", "-b", "-icc_profile", str(path)],
+        capture_output=True, timeout=120,
+    )
+    return proc.stdout or b""
+
+
+@unittest.skipUnless(photo_tools(), "cjxl/djxl/exiftool/ffmpeg non disponibili")
+class PhotoIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="opt-photo-")
+        self.root = Path(self.tmp.name)
+        self.src = self.root / "in"
+        self.out = self.root / "out"
+        self.state = self.root / "state.sqlite3"
+        self.report = self.root / "report.csv"
+        self.icc = find_srgb_icc()
+        (self.src / "Viaggio" / "Sotto cartella").mkdir(parents=True)
+        (self.src / "Vuota").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, *extra: object):
+        return run_ok(
+            "--input", self.src, "--output", self.out,
+            "--state-db", self.state, "--report", self.report,
+            "--timeout", "600", "--jobs", "2", *extra,
+        )
+
+    def test_jpeg_lossless_and_metadata(self):
+        jpeg = self.src / "Viaggio" / "IMG_001.jpg"
+        make_jpeg(jpeg, size="640x480", icc=self.icc)
+        payload = b'\xef\xbb\xbf{"b": "x", "a": 1}\r\n'
+        (self.src / "Viaggio" / "IMG_001.json").write_bytes(payload)
+        (self.src / "documento.pdf").write_bytes(b"unknown bytes")
+        before = tree_state(self.src)
+
+        proc = self._run("--verify", "--profile", "archive")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(tree_state(self.src), before, "l'input è stato modificato")
+
+        jxl = self.out / "Viaggio" / "IMG_001.jxl"
+        self.assertTrue(jxl.is_file())
+        self.assertTrue((self.out / "Viaggio" / "IMG_001.json").is_file())
+        self.assertEqual(
+            (self.out / "Viaggio" / "IMG_001.json").read_bytes(), payload
+        )
+        self.assertEqual((self.out / "documento.pdf").read_bytes(), b"unknown bytes")
+        self.assertTrue((self.out / "Vuota").is_dir(), "directory vuota persa")
+        self.assertFalse((self.out / ".opt-lock").exists())
+
+        with tempfile.TemporaryDirectory() as td:
+            recon = decode_jpeg(jxl, Path(td) / "recon.jpg")
+            self.assertEqual(sha256(recon), sha256(jpeg))
+
+        meta = photo_meta(jxl)
+        self.assertTrue(any(k.endswith(":DateTimeOriginal") for k in meta))
+        self.assertTrue(any(k == "Composite:GPSPosition" for k in meta))
+        self.assertEqual(meta.get("IFD0:Artist"), "Test Artist")
+        self.assertEqual(meta.get("IFD0:Copyright"), "Test Copyright")
+
+        rows = {r["source"]: r for r in read_report(self.report)}
+        row = rows["Viaggio/IMG_001.jpg"]
+        self.assertEqual(row["status"], "converted")
+        self.assertIn("lossless", row["metadata_verification"])
+        self.assertEqual(row["source_sha256"], sha256(jpeg))
+        self.assertEqual(row["dest_sha256"], sha256(jxl))
+        self.assertEqual(rows["Viaggio/IMG_001.json"]["status"], "copied")
+        self.assertEqual(rows["documento.pdf"]["status"], "copied")
+        self.assertLess(int(row["dest_size"]), int(row["source_size"]))
+
+    def test_default_strips_personal_metadata_keeps_orientation_icc(self):
+        jpeg = self.src / "orientata.jpg"
+        # A smooth image keeps q88 above the 0.98 SSIM floor; synthetic noise
+        # does not, and is not representative of archived photos.
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error",
+                "-f", "lavfi", "-i", "gradients=size=640x480:rate=1",
+                "-frames:v", "1", "-q:v", "2", str(jpeg),
+            ],
+            check=True, timeout=120,
+        )
+        add_photo_metadata(jpeg, icc=self.icc)
+        subprocess.run(
+            ["exiftool", "-q", "-m", "-Orientation#=6", str(jpeg)], check=True,
+        )
+        source_icc = icc_bytes(jpeg)
+
+        proc = self._run("--verify")  # bilanciato: q88, metadati rimossi
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        jxl = self.out / "orientata.jxl"
+        self.assertTrue(jxl.is_file())
+        meta = photo_meta(jxl)
+        for name in (
+            "DateTimeOriginal", "GPSPosition", "Make", "Model",
+            "Artist", "Copyright", "ImageDescription",
+        ):
+            self.assertFalse(
+                any(k.endswith(":" + name) for k in meta),
+                f"{name} ancora presente",
+            )
+        self.assertFalse(any(k.startswith("XMP:") for k in meta), meta)
+        self.assertEqual(
+            [v for k, v in meta.items() if k.lower().endswith(":orientation")],
+            [6],
+        )
+        with tempfile.TemporaryDirectory() as td:
+            orig = Path(td) / "orig.icc"
+            subprocess.run(
+                [
+                    "djxl", str(jxl), str(Path(td) / "decoded.png"),
+                    "--output_format", "png", "--quiet",
+                    "--orig_icc_out", str(orig),
+                ],
+                check=True, timeout=120,
+            )
+            if source_icc:
+                self.assertGreater(orig.stat().st_size, 0)
+
+        row = {r["source"]: r for r in read_report(self.report)}["orientata.jpg"]
+        self.assertEqual(row["status"], "converted")
+        self.assertIn("icc+orientation", row["metadata_verification"])
+
+    def test_png_alpha_icc_and_16bit(self):
+        fixtures = [
+            ("alpha8.png", "rgba"),
+            ("alpha16.png", "rgba64be"),
+        ]
+        for name, pix_fmt in fixtures:
+            (self.src / name).unlink(missing_ok=True)
+        results = {}
+        for name, pix_fmt in fixtures:
+            png = self.src / name
+            make_png(png, pix_fmt=pix_fmt, icc=self.icc)
+            if self.icc is not None and not icc_bytes(png):
+                self.skipTest("ExifTool non ha incorporato il profilo ICC")
+            results[name] = (png, sha256(png), raw_pixel_hash(png), icc_bytes(png))
+        before = tree_state(self.src)
+        proc = self._run("--verify", "--keep-metadata")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(tree_state(self.src), before)
+
+        rows = {r["source"]: r for r in read_report(self.report)}
+        for name, (png, src_sha, pixel_sha, icc) in results.items():
+            with self.subTest(name=name):
+                jxl = self.out / (png.stem + ".jxl")
+                self.assertTrue(jxl.is_file(), f"{name} non convertito")
+                with tempfile.TemporaryDirectory() as td:
+                    decoded = decode_png(jxl, Path(td) / "decoded.png")
+                    self.assertEqual(raw_pixel_hash(decoded), pixel_sha)
+                    if icc:
+                        self.assertEqual(icc_bytes(decoded), icc)
+                meta = photo_meta(jxl)
+                self.assertTrue(any(k.endswith(":DateTimeOriginal") for k in meta))
+                self.assertTrue(any(k == "Composite:GPSPosition" for k in meta))
+                row = rows[name]
+                self.assertEqual(row["status"], "converted")
+                self.assertIn("lossless", row["metadata_verification"])
+
+    def test_png_text_metadata_keeps_original(self):
+        png = self.src / "annotated.png"
+        make_png(png)
+        # Add a tEXt chunk before IEND.
+        import struct
+        import zlib
+
+        data = png.read_bytes()
+        payload = b"Author\0Jane"
+        chunk = (
+            struct.pack(">I", len(payload)) + b"tEXt" + payload
+            + struct.pack(">I", zlib.crc32(b"tEXt" + payload) & 0xFFFFFFFF)
+        )
+        png.write_bytes(data[:-12] + chunk + data[-12:])
+        source_sha = sha256(png)
+
+        proc = self._run()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.out / "annotated.png"
+        self.assertTrue(out.is_file())
+        self.assertFalse((self.out / "annotated.jxl").exists())
+        self.assertEqual(sha256(out), source_sha)
+        row = {r["source"]: r for r in read_report(self.report)}["annotated.png"]
+        self.assertEqual(row["operation"], "copy_fallback")
+        self.assertIn("metadati testuali", row["reason"])
+
+    def test_missing_tools_copies_without_conversion(self):
+        jpeg = self.src / "photo.jpg"
+        make_jpeg(jpeg)
+        (self.src / "a.json").write_bytes(b'{"x": 1}')
+        before = tree_state(self.src)
+        proc = run_cli(
+            "--input", self.src, "--output", self.out,
+            "--state-db", self.state, "--report", self.report,
+            env=BLANK_ENV,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(tree_state(self.src), before)
+        self.assertEqual((self.out / "photo.jpg").read_bytes(), jpeg.read_bytes())
+        self.assertEqual((self.out / "a.json").read_bytes(), b'{"x": 1}')
+        rows = {r["source"]: r for r in read_report(self.report)}
+        self.assertEqual(rows["photo.jpg"]["status"], "copied")
+        self.assertEqual(rows["photo.jpg"]["operation"], "copy_unchanged")
+        self.assertIn("mancanti", rows["photo.jpg"]["reason"])
+
+    def test_dry_run_writes_nothing(self):
+        make_jpeg(self.src / "photo.jpg")
+        proc = run_ok(
+            "--input", self.src, "--output", self.out,
+            "--state-db", self.state, "--report", self.report,
+            "--dry-run",
+        )
+        self.assertIn("CONVERT", proc.stdout)
+        self.assertIn("Dry run", proc.stdout)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.report.exists())
+
+    def test_failure_keeps_original_and_returns_two(self):
+        # A file with a JPEG extension but invalid content: conversion fails,
+        # then the original must be copied unchanged.
+        bad = self.src / "broken.jpg"
+        bad.write_bytes(b"not a jpeg at all")
+        proc = run_cli(
+            "--input", self.src, "--output", self.out,
+            "--state-db", self.state, "--report", self.report,
+            "--timeout", "600",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.out / "broken.jpg").read_bytes(), bad.read_bytes())
+        row = {r["source"]: r for r in read_report(self.report)}["broken.jpg"]
+        self.assertEqual(row["operation"], "copy_fallback")
+        self.assertEqual(row["status"], "copied")
+        self.assertTrue(row["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
