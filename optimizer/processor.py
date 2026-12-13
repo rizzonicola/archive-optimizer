@@ -596,6 +596,9 @@ class Processor:
             *metadata,
             "-map_chapters", "0",
             "-c", "copy",
+            # Keep the original timestamps: the default CFR conversion drops
+            # frames from slightly variable phone videos.
+            "-fps_mode", "passthrough",
             "-c:v", "libsvtav1",
             "-crf", str(self.cfg.crf),
             "-preset", str(self.cfg.preset),
