@@ -325,7 +325,7 @@ nix shell nixpkgs#python3 nixpkgs#ffmpeg-full nixpkgs#libjxl nixpkgs#exiftool \
 If the tools are not on `PATH`, the photo/video conversion tests are skipped
 automatically and the logic, ZIP, CLI, and GUI tests still run.
 
-Result in the development environment: **75 tests, all passing** (about 30
+Result in the development environment: **77 tests, all passing** (about 30
 seconds). Coverage includes:
 
 - byte-identical JPEG reconstruction and EXIF/GPS/date/XMP metadata;

@@ -476,6 +476,11 @@ def main(argv: list[str] | None = None) -> int:
         _emit("error", message=str(exc))
         print(f"ERRORE: {exc}", file=sys.stderr)
         return 1
+    except OSError as exc:
+        message = f"errore di I/O sui percorsi: {exc}"
+        _emit("error", message=message)
+        print(f"ERRORE: {message}", file=sys.stderr)
+        return 1
     if args.resume and not args.dry_run and not state_path.exists():
         message = "--resume richiesto ma il database di stato non esiste"
         _emit("error", message=message)
@@ -526,13 +531,23 @@ def main(argv: list[str] | None = None) -> int:
         source.close()
         return 1
 
-    plan = build_plan(
-        source, out, tools,
-        overwrite=args.overwrite,
-        owned_paths=owned,
-        sample=args.sample,
-        audio_mode=args.audio_mode,
-    )
+    try:
+        plan = build_plan(
+            source, out, tools,
+            overwrite=args.overwrite,
+            owned_paths=owned,
+            sample=args.sample,
+            audio_mode=args.audio_mode,
+        )
+    except (OptimizerError, OSError) as exc:
+        message = f"impossibile analizzare l'archivio: {exc}"
+        _emit("error", message=message)
+        print(f"ERRORE: {message}", file=sys.stderr)
+        source.close()
+        if state is not None:
+            _finish_state(state, run_id, "failed")
+            state.close()
+        return 1
     for warning in plan.warnings:
         print(f"ATTENZIONE: {warning}", file=sys.stderr)
     _emit(

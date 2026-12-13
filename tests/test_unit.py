@@ -500,6 +500,52 @@ class EventEmitTests(unittest.TestCase):
             self.assertIsNone(archive_optimizer._EVENT_OUT)
 
 
+class MainErrorPathTests(unittest.TestCase):
+    def _main(self, argv: list[str]) -> tuple[int, str, str]:
+        import archive_optimizer
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            rc = archive_optimizer.main(argv)
+        return rc, stdout.getvalue(), stderr.getvalue()
+
+    def test_path_oserror_is_reported_without_traceback(self):
+        import archive_optimizer
+        with mock.patch.object(
+            archive_optimizer, "_validate_paths",
+            side_effect=OSError("permesso negato"),
+        ):
+            rc, _, stderr = self._main(["--input", "in", "--output", "out"])
+        self.assertEqual(rc, 1)
+        self.assertIn("errore di I/O sui percorsi", stderr)
+        self.assertNotIn("Traceback", stderr)
+
+    def test_plan_oserror_marks_the_run_failed(self):
+        import archive_optimizer
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "in"
+            src.mkdir()
+            argv = [
+                "--input", str(src), "--output", str(root / "out"),
+                "--state-db", str(root / "state.sqlite3"),
+                "--report", str(root / "report.csv"),
+            ]
+            with mock.patch.object(
+                archive_optimizer, "build_plan",
+                side_effect=OSError("permesso negato"),
+            ):
+                rc, _, stderr = self._main(argv)
+            self.assertEqual(rc, 1)
+            self.assertIn("impossibile analizzare l'archivio", stderr)
+            self.assertNotIn("Traceback", stderr)
+            state = State(root / "state.sqlite3")
+            try:
+                runs = state.conn.execute("SELECT status FROM runs").fetchall()
+            finally:
+                state.close()
+            self.assertEqual([row[0] for row in runs], ["failed"])
+
+
 class PhotoQualityRetryTests(unittest.TestCase):
     def test_ladder_starts_at_configured_quality(self):
         self.assertEqual(_photo_quality_ladder(88), [88, 90, 92, 94, 96])
