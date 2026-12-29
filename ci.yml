@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  logic:
+    name: Logic (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile
+        run: python -m compileall -q archive_optimizer.py gui.py optimizer tests
+      - name: Unit, CLI, ZIP and GUI tests
+        run: >-
+          python -m unittest
+          tests.test_unit
+          tests.test_cli_e2e
+          tests.test_zip_e2e
+          tests.test_gui
+          tests.test_bonifica_util_report
+          tests.test_bonifica_media
+          -v
+
+  media-ubuntu-2404:
+    name: Media tools from Ubuntu 24.04 apt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjxl-tools libimage-exiftool-perl ffmpeg
+          cjxl --version
+          djxl --version
+          exiftool -ver
+          ffmpeg -hide_banner -version | head -1
+      - name: Full test suite
+        run: python -m unittest discover -s tests -v
