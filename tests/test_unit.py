@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import io
 import os
 import struct
@@ -22,8 +23,10 @@ from optimizer.processor import (
     PhotoQualityError,
     Processor,
     Result,
+    _SpaceBudget,
     _orientation_from_meta,
     _photo_quality_ladder,
+    cleanup_stale_staging,
 )
 from optimizer.report import format_summary, render_progress, summarize, write_report
 from optimizer.source import DirSource, Entry, ZipSource, _safe_zip_rel, classify
@@ -156,6 +159,70 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(len(plan.entries), 2)
         self.assertEqual(plan.total_entries, 3)
 
+    def test_reserved_root_names_are_renamed(self):
+        # S1: a source .opt-lock must not land on the lock file path.
+        (self.src / ".opt-lock").write_bytes(b"mine")
+        (self.src / ".opt-tmp-photo.jpg").write_bytes(b"jpeg")
+        staging = self.src / ".opt-staging-keep"
+        staging.mkdir()
+        (staging / "a.txt").write_bytes(b"x")
+        plan = self._plan()
+        by_rel = {e.rel: e for e in plan.entries}
+        # Renamed out of the reserved namespace: no ".opt-" prefix remains,
+        # so the plan never produces a name the tool itself owns.
+        self.assertEqual(by_rel[".opt-lock"].copy_rel, "opt-lock.dup1")
+        photo = by_rel[".opt-tmp-photo.jpg"]
+        self.assertEqual(photo.copy_rel, "opt-tmp-photo.dup1.jpg")
+        self.assertEqual(photo.primary_rel, "opt-tmp-photo.dup1.jxl")
+        self.assertEqual(
+            by_rel[".opt-staging-keep/a.txt"].copy_rel,
+            "opt-staging-keep.dup1/a.txt",
+        )
+        self.assertIn("opt-staging-keep.dup1", plan.directories)
+        self.assertNotIn(".opt-staging-keep", plan.directories)
+        for entry in plan.entries:
+            for rel in (entry.copy_rel, entry.primary_rel or ""):
+                self.assertFalse(
+                    rel.split("/", 1)[0].casefold().startswith(".opt-"),
+                    rel,
+                )
+        self.assertTrue(any("riservat" in w for w in plan.warnings))
+
+    def test_casefold_and_unicode_collisions_are_renamed(self):
+        import unicodedata
+
+        (self.src / "A.txt").write_bytes(b"upper")
+        (self.src / "a.txt").write_bytes(b"lower")
+        nfc = unicodedata.normalize("NFC", "café.txt")
+        nfd = unicodedata.normalize("NFD", "café.txt")
+        (self.src / nfc).write_bytes(b"nfc")
+        (self.src / nfd).write_bytes(b"nfd")
+        plan = self._plan()
+        copies = [e.copy_rel for e in plan.entries]
+        folded = [unicodedata.normalize("NFC", c).casefold() for c in copies]
+        self.assertEqual(len(set(folded)), len(folded))
+        renamed = [e for e in plan.entries if ".dup" in e.copy_rel]
+        self.assertEqual(len(renamed), 2)
+        for entry in renamed:
+            self.assertIn("case/Unicode", entry.plan_reason)
+
+    def test_sample_only_creates_needed_directories(self):
+        (self.src / "a").mkdir()
+        (self.src / "a" / "b.txt").write_bytes(b"x")
+        (self.src / "empty").mkdir()
+        (self.src / "z.txt").write_bytes(b"z")
+        plan = self._plan(sample=1)
+        self.assertEqual(plan.directories, ["a"])
+        full = self._plan(sample=99)
+        self.assertIn("empty", full.directories)
+
+    def test_broken_symlink_destination_is_a_conflict(self):
+        (self.src / "a.txt").write_bytes(b"x")
+        self.out.mkdir()
+        (self.out / "a.txt").symlink_to(self.out / "missing-target")
+        plan = self._plan()
+        self.assertEqual(plan.entries[0].planned_action, "conflict")
+
     def test_missing_tools_fall_back_to_copy(self):
         (self.src / "photo.jpg").write_bytes(b"jpeg")
         source = DirSource(self.src)
@@ -220,6 +287,122 @@ class ZipSourceTests(unittest.TestCase):
             make_zip_archive(path, {"../evil.txt": b"x"})
             with self.assertRaises(OptimizerError):
                 ZipSource(path)
+
+
+    def test_duplicate_key_collision_trio_reads_own_content(self):
+        # S2: a.txt, a.txt, a.txt#dup2 must not share an internal key.
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("a.txt", b"FIRST")
+                z.writestr("a.txt", b"SECOND-DUP")
+                z.writestr("a.txt#dup2", b"LITERAL")
+            source = ZipSource(path)
+            try:
+                keys = [e.key for e in source.entries]
+                self.assertEqual(len(set(keys)), 3)
+                contents = {}
+                for entry in source.entries:
+                    with source.open_entry(entry) as f:
+                        contents.setdefault(entry.rel, []).append(f.read())
+                self.assertEqual(contents["a.txt"], [b"FIRST", b"SECOND-DUP"])
+                self.assertEqual(contents["a.txt#dup2"], [b"LITERAL"])
+                plan = build_plan(
+                    source, Path(td) / "out", READY_TOOLS, overwrite=False,
+                    owned_paths=set(), sample=None, audio_mode="copy",
+                )
+                self.assertEqual(
+                    [e.copy_rel for e in plan.entries],
+                    ["a.txt", "a.dup1.txt", "a.txt#dup2"],
+                )
+            finally:
+                source.close()
+
+    def test_special_zip_entries_warn(self):
+        import stat as stat_module
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                fifo = zipfile.ZipInfo("pipe")
+                fifo.external_attr = (stat_module.S_IFIFO | 0o644) << 16
+                z.writestr(fifo, b"")
+                link = zipfile.ZipInfo("link")
+                link.external_attr = (stat_module.S_IFLNK | 0o777) << 16
+                z.writestr(link, b"target")
+            source = ZipSource(path)
+            try:
+                self.assertTrue(any("FIFO" in w for w in source.warnings))
+                self.assertTrue(any("symlink" in w for w in source.warnings))
+            finally:
+                source.close()
+
+    def test_long_zip_component_is_a_plan_conflict(self):
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.zip"
+            long_name = "x" * 252 + ".txt"  # 256-byte component
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(long_name, b"x")
+                z.writestr("ok.txt", b"y")
+            source = ZipSource(path)
+            try:
+                plan = build_plan(
+                    source, Path(td) / "out", READY_TOOLS, overwrite=False,
+                    owned_paths=set(), sample=None, audio_mode="copy",
+                )
+                by_rel = {e.rel: e for e in plan.entries}
+                self.assertEqual(by_rel[long_name].planned_action, "conflict")
+                self.assertIn("255", by_rel[long_name].plan_reason)
+                self.assertEqual(by_rel["ok.txt"].planned_action, "copy")
+            finally:
+                source.close()
+
+
+class DirSourceTests(unittest.TestCase):
+    def test_fifo_warns_and_identity_is_verified(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "in"
+            src.mkdir()
+            (src / "a.txt").write_bytes(b"AAAA")
+            try:
+                os.mkfifo(src / "pipe")
+            except (AttributeError, OSError):
+                pass
+            source = DirSource(src)
+            entry = source.entries[0]
+            self.assertIsNotNone(entry.source_dev)
+            self.assertIsNotNone(entry.source_ino)
+            self.assertIn(f":{entry.source_dev}:{entry.source_ino}:",
+                          source.fingerprint(entry))
+            if (src / "pipe").exists():
+                self.assertTrue(any("FIFO" in w for w in source.warnings))
+            # Swap the scanned file for a symlink to an outside file.
+            outside = root / "outside.txt"
+            outside.write_bytes(b"SECRET")
+            (src / "a.txt").unlink()
+            (src / "a.txt").symlink_to(outside)
+            with self.assertRaises(OptimizerError):
+                with source.open_entry(entry):
+                    pass
+            with self.assertRaises(OptimizerError):
+                with source.materialize(entry, root):
+                    pass
+            with self.assertRaises(OptimizerError):
+                source.fingerprint(entry)
+            # A different regular file at the same path is also refused.
+            (src / "a.txt").unlink()
+            replacement = root / "replacement.txt"
+            replacement.write_bytes(b"BBBB")
+            os.replace(replacement, src / "a.txt")
+            with self.assertRaises(OptimizerError):
+                with source.open_entry(entry):
+                    pass
 
 
 class MetadataUnitTests(unittest.TestCase):
@@ -306,6 +489,133 @@ class StateTests(unittest.TestCase):
             state.close()
 
 
+    def test_non_utf8_names_roundtrip_and_owned_records(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "nested" / "state.sqlite3"
+            state = State(db)
+            try:
+                self.assertEqual(db.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(db.parent.stat().st_mode & 0o777, 0o700)
+                run = new_run_id()
+                state.start_run(run, "/in", "/out", {})
+                bad = "bad-\udcff.txt"
+                entry = Entry(key=bad, rel=bad, size=1, kind="other")
+                state.save(
+                    run, entry, src_fingerprint="fp", dest_rel=bad,
+                    operation="copy", status="copied",
+                    dest_size=1, dest_sha256="ab",
+                )
+                self.assertEqual(state.records(run)[bad]["dest_rel"], bad)
+                self.assertEqual(state.report_rows(run)[0]["rel"], bad)
+                self.assertEqual(state.owned_paths(run), {bad})
+                self.assertEqual(
+                    state.owned_records(run),
+                    {bad: {"dest_size": 1, "dest_sha256": "ab"}},
+                )
+                indexes = {
+                    row[0] for row in state.conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='index'"
+                    )
+                }
+                self.assertNotIn("files_run_idx", indexes)
+            finally:
+                state.close()
+
+    def test_resume_prefers_run_with_files_over_newer_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = State(Path(td) / "state.sqlite3")
+            try:
+                real = new_run_id()
+                state.start_run(real, "/in", "/out", {})
+                entry = Entry(key="a", rel="a.txt", size=1, kind="other")
+                state.save(
+                    real, entry, src_fingerprint="fp", dest_rel="a.txt",
+                    operation="copy", status="copied", dest_size=1,
+                    dest_sha256="ab",
+                )
+                empty = new_run_id()
+                state.start_run(empty, "/in", "/out", {})
+                self.assertEqual(
+                    state.find_resume_run("/in", "/out")["run_id"], real
+                )
+            finally:
+                state.close()
+
+    def test_foreign_database_is_refused_untouched(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "other.sqlite3"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE precious (x TEXT)")
+            conn.execute("INSERT INTO precious VALUES ('keep')")
+            conn.commit()
+            conn.close()
+            with self.assertRaises(OptimizerError):
+                State(db)
+            conn = sqlite3.connect(db)
+            try:
+                tables = {
+                    row[0] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                self.assertEqual(tables, {"precious"})
+                self.assertEqual(
+                    conn.execute("SELECT x FROM precious").fetchone()[0],
+                    "keep",
+                )
+            finally:
+                conn.close()
+
+    def test_planted_trigger_view_index_and_extra_column_refused(self):
+        # R-S6: our tables plus foreign logic must not be adopted; a
+        # trigger would otherwise run on every save.
+        import sqlite3
+
+        mutations = (
+            "CREATE TRIGGER evil AFTER INSERT ON files "
+            "BEGIN DELETE FROM files; END",
+            "CREATE VIEW sneaky AS SELECT * FROM files",
+            "CREATE INDEX sneaky_idx ON files(rel)",
+            "ALTER TABLE files ADD COLUMN extra TEXT",
+            "ALTER TABLE runs ADD COLUMN extra TEXT",
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), \
+                    tempfile.TemporaryDirectory() as td:
+                db = Path(td) / "state.sqlite3"
+                State(db).close()
+                conn = sqlite3.connect(db)
+                conn.execute(mutation)
+                conn.commit()
+                conn.close()
+                with self.assertRaises(OptimizerError):
+                    State(db)
+
+    def test_legacy_files_run_index_is_tolerated_and_dropped(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "state.sqlite3"
+            State(db).close()
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE INDEX files_run_idx ON files(run_id)")
+            conn.commit()
+            conn.close()
+            state = State(db)
+            try:
+                indexes = {
+                    row[0] for row in state.conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='index' "
+                        "AND name NOT LIKE 'sqlite_%'"
+                    )
+                }
+                self.assertEqual(indexes, set())
+            finally:
+                state.close()
+
+
 class ReportTests(unittest.TestCase):
     def test_report_and_summary(self):
         rows = [{
@@ -354,7 +664,9 @@ class UtilTests(unittest.TestCase):
                 with self.assertRaises(OptimizerError):
                     with output_lock(root):
                         pass
-            self.assertFalse((root / ".opt-lock").exists())
+            # The lock file is deliberately left behind (unlinking it races
+            # with a second opener); it must simply be re-acquirable.
+            self.assertTrue((root / ".opt-lock").exists())
             with output_lock(root):
                 pass
 
@@ -546,6 +858,112 @@ class MainErrorPathTests(unittest.TestCase):
             self.assertEqual([row[0] for row in runs], ["failed"])
 
 
+class ReviewFixProcessorTests(unittest.TestCase):
+    """Regression tests for review findings R-S1/R-S2/R-S3/R-S5."""
+
+    def _cfg(self, root: Path, **overrides) -> Config:
+        kwargs = dict(
+            output_root=root, staging_dir=root, temp_dir=root,
+            tools=READY_TOOLS, state=None, run_id="run", overwrite=False,
+            verify=True, audio_mode="copy", opus_bitrate="160k", crf=28,
+            preset=6, photo_quality=88, keep_metadata=False, jxl_effort=7,
+            timeout=0,
+        )
+        kwargs.update(overrides)
+        return Config(**kwargs)  # type: ignore[arg-type]
+
+    def test_resume_copied_record_retried_when_plan_converts(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src, out = root / "in", root / "out"
+            src.mkdir()
+            out.mkdir()
+            data = b"jpeg-bytes"
+            (src / "a.jpg").write_bytes(data)
+            (out / "a.jpg").write_bytes(data)
+            source = DirSource(src)
+            entry = source.entries[0]
+            entry.copy_rel = "a.jpg"
+            entry.primary_rel = "a.jxl"
+            digest = hashlib.sha256(data).hexdigest()
+            record = {
+                "status": "copied", "operation": "copy_fallback",
+                "rel": "a.jpg", "kind": "jpeg", "src_size": len(data),
+                "dest_rel": "a.jpg", "params_json": "{}",
+                "src_fingerprint": source.fingerprint(entry),
+                "src_sha256": digest, "dest_size": len(data),
+                "dest_sha256": digest, "verification": "sha256_ok",
+            }
+            processor = Processor(
+                self._cfg(out), source, {entry.key: record},
+            )
+            entry.planned_action = "convert"
+            self.assertIsNone(
+                processor._resume_result(entry, source.fingerprint(entry))
+            )
+            # Same record, plan still copy: skipping remains correct.
+            entry.planned_action = "copy"
+            resumed = processor._resume_result(
+                entry, source.fingerprint(entry),
+            )
+            self.assertIsNotNone(resumed)
+            self.assertEqual(resumed.status, "skipped")
+
+    def test_space_budget_is_per_filesystem_and_atomic(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            staging, temp = root / "staging", root / "temp"
+            staging.mkdir()
+            temp.mkdir()
+            budget = _SpaceBudget()
+            with mock.patch(
+                "optimizer.processor.free_space", return_value=1000,
+            ):
+                # Same filesystem: 600+600 exceeds the shared budget,
+                # even though each path alone would fit.
+                with self.assertRaises(OptimizerError):
+                    with budget.reserve_many([(staging, 600), (temp, 600)]):
+                        pass
+                # The failed atomic reservation holds nothing.
+                with budget.reserve_many([(staging, 400), (temp, 400)]):
+                    pass
+                with budget.reserve(staging, 900):
+                    pass
+
+    def test_cleanup_staging_requires_marker_matching_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stale = root / (".opt-staging-" + "a" * 32)
+            planted = root / (".opt-staging-" + "b" * 32)
+            current = root / (".opt-staging-" + "c" * 32)
+            for path, marker in (
+                (stale, "a" * 32), (planted, "x"), (current, "c" * 32),
+            ):
+                path.mkdir()
+                (path / ".opt-staging").write_text(marker + "\n")
+                (path / "keep.txt").write_text("data")
+            removed = cleanup_stale_staging(root, current_run_id="c" * 32)
+            self.assertEqual(removed, [stale])
+            self.assertTrue((planted / "keep.txt").is_file())
+            self.assertTrue(current.is_dir())
+
+    def test_owned_hash_cache_not_fooled_by_restored_mtime(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dest = root / "a.txt"
+            dest.write_bytes(b"AAAA")
+            digest = hashlib.sha256(b"AAAA").hexdigest()
+            cfg = self._cfg(root, owned_records={
+                "a.txt": {"dest_size": 4, "dest_sha256": digest},
+            })
+            processor = Processor(cfg, mock.Mock(kind="dir"), {})
+            self.assertTrue(processor._may_replace("a.txt"))
+            info = dest.stat()
+            dest.write_bytes(b"USER")
+            os.utime(dest, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.assertFalse(processor._may_replace("a.txt"))
+
+
 class PhotoQualityRetryTests(unittest.TestCase):
     def test_ladder_starts_at_configured_quality(self):
         self.assertEqual(_photo_quality_ladder(88), [88, 90, 92, 94, 96])
@@ -579,7 +997,7 @@ class PhotoQualityRetryTests(unittest.TestCase):
     def test_retries_at_the_next_quality_when_ssim_is_low(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "photo.jpg").write_bytes(b"x" * 1000)
+            (root / "photo.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * 997)
             processor, entry = self._processor(root)
             expected = Result(entry.key, "photo.jxl", "convert_photo_jxl", "converted")
             with mock.patch(
@@ -594,7 +1012,7 @@ class PhotoQualityRetryTests(unittest.TestCase):
     def test_other_verification_errors_are_not_retried(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "photo.jpg").write_bytes(b"x" * 1000)
+            (root / "photo.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * 997)
             processor, entry = self._processor(root)
             with mock.patch(
                 "optimizer.processor.read_photo_meta", return_value=PhotoMeta(),
@@ -609,7 +1027,7 @@ class PhotoQualityRetryTests(unittest.TestCase):
     def test_reports_the_last_quality_attempt_when_all_fail(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "photo.jpg").write_bytes(b"x" * 1000)
+            (root / "photo.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * 997)
             processor, entry = self._processor(root)
             with mock.patch(
                 "optimizer.processor.read_photo_meta", return_value=PhotoMeta(),

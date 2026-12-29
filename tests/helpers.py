@@ -22,8 +22,15 @@ def have(*names: str) -> bool:
     return all(shutil.which(name) for name in names)
 
 
+@functools.lru_cache(maxsize=1)
 def photo_tools() -> bool:
-    return have("cjxl", "djxl", "exiftool", "ffmpeg", "ffprobe")
+    # Capability, not just presence: e.g. an ExifTool without JXL write
+    # support or a cjxl/djxl missing the options used must skip, not fail.
+    if not have("cjxl", "djxl", "exiftool", "ffmpeg", "ffprobe"):
+        return False
+    from optimizer.tools import detect_tools
+
+    return detect_tools().photo_ready
 
 
 @functools.lru_cache(maxsize=1)
@@ -154,7 +161,7 @@ def make_png(
 
 def decode_jpeg(jxl: Path, dest: Path) -> Path:
     proc = subprocess.run(
-        ["djxl", str(jxl), str(dest), "--output_format", "jpg", "--quiet"],
+        ["djxl", str(jxl), str(dest), "--quiet"],
         capture_output=True, text=True, timeout=300,
     )
     if proc.returncode != 0:
@@ -164,23 +171,70 @@ def decode_jpeg(jxl: Path, dest: Path) -> Path:
 
 def decode_png(jxl: Path, dest: Path) -> Path:
     proc = subprocess.run(
-        ["djxl", str(jxl), str(dest), "--output_format", "png", "--quiet"],
+        ["djxl", str(jxl), str(dest), "--quiet"],
         capture_output=True, text=True, timeout=300,
     )
     if proc.returncode != 0:
-        raise AssertionError(f"djxl fallita: {proc.stderr[-2000:]}")
+        # Old djxl (0.7) cannot write 16-bit alpha PNGs; FFmpeg's JXL
+        # decoder can, and the pixel hash below is what is being checked.
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(jxl),
+                "-frames:v", "1", "-pix_fmt", "rgba64be", str(dest),
+            ],
+            capture_output=True, text=True, timeout=300,
+        )
+    if proc.returncode != 0:
+        raise AssertionError(f"decode PNG fallita: {proc.stderr[-2000:]}")
     return dest
 
 
+def _png_without_metadata_chunks(path: Path) -> Path | None:
+    """Copy of a PNG without text/EXIF chunks, or None if not a PNG.
+
+    djxl can emit zTXt EXIF chunks that FFmpeg rejects while decoding;
+    pixels and the ICC profile (iCCP) are untouched by removing them.
+    """
+    import struct
+    import tempfile
+
+    data = path.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    out = bytearray(data[:8])
+    pos = 8
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        ctype = data[pos + 4:pos + 8]
+        end = pos + 12 + length
+        if end > len(data):
+            return None
+        if ctype not in (b"tEXt", b"zTXt", b"iTXt", b"eXIf"):
+            out += data[pos:end]
+        pos = end
+        if ctype == b"IEND":
+            break
+    fd, name = tempfile.mkstemp(suffix=".png")
+    with os.fdopen(fd, "wb") as f:
+        f.write(out)
+    return Path(name)
+
+
 def raw_pixel_hash(path: Path) -> str:
-    proc = subprocess.run(
-        [
-            "ffmpeg", "-hide_banner", "-v", "error", "-i", str(path),
-            "-map", "0:v:0", "-frames:v", "1", "-pix_fmt", "rgba64le",
-            "-c:v", "rawvideo", "-f", "hash", "-hash", "sha256", "-",
-        ],
-        capture_output=True, text=True, timeout=300,
-    )
+    cleaned = _png_without_metadata_chunks(path)
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error",
+                "-i", str(cleaned or path),
+                "-map", "0:v:0", "-frames:v", "1", "-pix_fmt", "rgba64le",
+                "-c:v", "rawvideo", "-f", "hash", "-hash", "sha256", "-",
+            ],
+            capture_output=True, text=True, timeout=300,
+        )
+    finally:
+        if cleaned is not None:
+            cleaned.unlink(missing_ok=True)
     if proc.returncode != 0:
         raise AssertionError(f"hash pixel fallito: {proc.stderr[-2000:]}")
     for token in proc.stdout.split():

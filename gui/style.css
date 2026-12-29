@@ -771,3 +771,32 @@ h1 {
     scroll-behavior: auto !important;
   }
 }
+
+/* Bonifica GUI: preset personalizzato, avvisi persistenti, path lunghi. */
+.custom-preset {
+  margin: 10px 0 0;
+  color: var(--accent-bright);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.tools-warning {
+  color: var(--muted);
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  overflow-wrap: anywhere;
+}
+.alert,
+.summary-foot,
+.run-done-copy span,
+.log .log-error,
+.log li.log-line,
+.hint {
+  overflow-wrap: anywhere;
+}
+.stop { min-height: 32px; }
+.run-done:focus-visible,
+.summary:focus-visible,
+.alert:focus-visible {
+  outline: 3px solid var(--accent-ring);
+  outline-offset: 2px;
+}

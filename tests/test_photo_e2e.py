@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -92,7 +94,9 @@ class PhotoIntegrationTests(unittest.TestCase):
         )
         self.assertEqual((self.out / "documento.pdf").read_bytes(), b"unknown bytes")
         self.assertTrue((self.out / "Vuota").is_dir(), "directory vuota persa")
-        self.assertFalse((self.out / ".opt-lock").exists())
+        # The lock file deliberately stays in the output (empty): unlinking
+        # it would reopen the two-holders race.
+        self.assertTrue((self.out / ".opt-lock").is_file())
 
         with tempfile.TemporaryDirectory() as td:
             recon = decode_jpeg(jxl, Path(td) / "recon.jpg")
@@ -156,7 +160,7 @@ class PhotoIntegrationTests(unittest.TestCase):
             subprocess.run(
                 [
                     "djxl", str(jxl), str(Path(td) / "decoded.png"),
-                    "--output_format", "png", "--quiet",
+                    "--quiet",
                     "--orig_icc_out", str(orig),
                 ],
                 check=True, timeout=120,
@@ -278,6 +282,137 @@ class PhotoIntegrationTests(unittest.TestCase):
         self.assertEqual(row["operation"], "copy_fallback")
         self.assertEqual(row["status"], "copied")
         self.assertTrue(row["reason"])
+
+
+class FakeToolDetectionTests(unittest.TestCase):
+    """detect_tools capability gating, with scripted fake binaries.
+
+    These run even where the real photo tools are absent: old or broken
+    tools must degrade to copy-with-reason, never crash detection.
+    """
+
+    def _write_fake(self, bin_dir: Path, name: str, responses: dict) -> None:
+        script = bin_dir / name
+        script.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"RESPONSES = {responses!r}\n"
+            "args = sys.argv[1:]\n"
+            "for key, text in RESPONSES.items():\n"
+            "    if key in args:\n"
+            "        sys.stdout.write(text)\n"
+            "        break\n"
+        )
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+
+    def _detect(self, *, effort=9, exiftool_version="12.76", jxl_write=True,
+                fps_mode=True, svt=True, empty=False):
+        from optimizer.tools import detect_tools
+
+        with tempfile.TemporaryDirectory(prefix="opt-fake-tools-") as td:
+            bin_dir = Path(td)
+            if empty:
+                for name in ("cjxl", "djxl", "exiftool", "ffmpeg", "ffprobe"):
+                    self._write_fake(bin_dir, name, {})
+            else:
+                self._write_fake(bin_dir, "cjxl", {
+                    "--version": "cjxl v0.7.0\n",
+                    "--help": (
+                        "-e EFFORT, --effort=EFFORT\n"
+                        f"    Encoder effort setting. Range: 1 .. {effort}.\n"
+                        "--lossless_jpeg=0|1 --num_threads=N --quiet\n"
+                        "-q QUALITY, --quality=QUALITY\n"
+                        "-d maxError, --distance=maxError\n"
+                    ),
+                })
+                self._write_fake(bin_dir, "djxl", {
+                    "--version": "djxl v0.7.0\n",
+                    "--help": "--quiet --color_space=X --orig_icc_out=F\n",
+                })
+                self._write_fake(bin_dir, "exiftool", {
+                    "-ver": exiftool_version + "\n",
+                    "-listwf": "JPEG PNG JXL\n" if jxl_write else "JPEG PNG\n",
+                })
+                encoders = " V..... libx264 x\n"
+                if svt:
+                    encoders += " V..... libsvtav1 SVT-AV1\n A..... libopus opus\n"
+                self._write_fake(bin_dir, "ffmpeg", {
+                    "-version": "ffmpeg version 6.1\n",
+                    "-encoders": encoders,
+                    "-decoders": " V..... h264 h\n",
+                    "full": "-fps_mode passthrough\n" if fps_mode else "-vsync\n",
+                })
+                self._write_fake(bin_dir, "ffprobe", {
+                    "-version": "ffprobe version 6.1\n",
+                })
+            with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}):
+                return detect_tools()
+
+    def test_libjxl_07_is_photo_ready_with_effort_capped_at_9(self):
+        tools = self._detect()
+        self.assertTrue(tools.photo_ready, tools.photo_disabled_reason())
+        self.assertTrue(tools.video_ready, tools.video_disabled_reason())
+        self.assertEqual(tools.jxl_max_effort, 9)
+        self.assertEqual(tools.parsed_versions["cjxl"], (0, 7, 0))
+        self.assertTrue(any("effort" in w and "9" in w for w in tools.warnings))
+
+    def test_old_exiftool_is_not_photo_ready(self):
+        tools = self._detect(exiftool_version="12.20")
+        self.assertFalse(tools.photo_ready)
+        self.assertIn("12.23", tools.photo_disabled_reason())
+
+    def test_exiftool_without_jxl_write_is_not_photo_ready(self):
+        tools = self._detect(jxl_write=False)
+        self.assertFalse(tools.photo_ready)
+        self.assertIn("JXL", tools.photo_disabled_reason())
+
+    def test_ffmpeg_without_fps_mode_or_svt_is_not_video_ready(self):
+        tools = self._detect(fps_mode=False)
+        self.assertFalse(tools.video_ready)
+        self.assertIn("-fps_mode", tools.video_disabled_reason())
+        tools = self._detect(svt=False)
+        self.assertFalse(tools.video_ready)
+        self.assertIn("libsvtav1", tools.video_disabled_reason())
+
+    def test_empty_tool_output_does_not_crash(self):
+        tools = self._detect(empty=True)
+        self.assertFalse(tools.photo_ready)
+        self.assertFalse(tools.video_ready)
+        self.assertTrue(tools.photo_disabled_reason())
+        self.assertTrue(tools.video_disabled_reason())
+        self.assertTrue(tools.warnings)
+
+    def test_vanished_binaries_do_not_crash(self):
+        from optimizer.tools import detect_tools
+
+        with mock.patch(
+            "optimizer.tools.shutil.which",
+            side_effect=lambda name: f"/nonexistent/{name}",
+        ):
+            tools = detect_tools()
+        self.assertFalse(tools.photo_ready)
+        self.assertFalse(tools.video_ready)
+        self.assertTrue(tools.photo_disabled_reason())
+        self.assertTrue(tools.video_disabled_reason())
+
+    def test_manual_tools_with_known_bad_capability_are_not_ready(self):
+        from optimizer.tools import Tools
+
+        base = dict(cjxl="cjxl", djxl="djxl", exiftool="exiftool",
+                    ffmpeg="ffmpeg", ffprobe="ffprobe")
+        self.assertFalse(Tools(**base, exiftool_jxl_write=False).photo_ready)
+        self.assertFalse(
+            Tools(**base, versions={"exiftool": "12.20"}).photo_ready)
+        self.assertTrue(
+            Tools(**base, exiftool_jxl_write=True,
+                  versions={"exiftool": "12.76"}).photo_ready)
+        # SSIM/pixel verification needs FFmpeg: no ffmpeg, not photo-ready.
+        no_ffmpeg = Tools(
+            cjxl="cjxl", djxl="djxl", exiftool="exiftool",
+            exiftool_jxl_write=True, versions={"exiftool": "12.76"},
+        )
+        self.assertFalse(no_ffmpeg.photo_ready)
+        self.assertIn("ffmpeg", no_ffmpeg.photo_disabled_reason())
 
 
 if __name__ == "__main__":

@@ -13,7 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from .util import OptimizerError, stream_copy, temp_source, zip_timestamp
+from .util import (
+    OptimizerError,
+    abort_requested,
+    stream_copy,
+    temp_source,
+    zip_timestamp,
+)
 
 VIDEO_EXTS = {
     ".3g2", ".3gp", ".asf", ".avi", ".divx", ".f4v", ".flv", ".m2ts",
@@ -49,6 +55,12 @@ class Entry:
     primary_rel: str | None = None
     planned_action: str = "copy"  # convert | copy | conflict
     plan_reason: str = ""
+    # Identity captured by DirSource at scan time.  ``None`` for ZIP entries
+    # and for entries constructed by hand; when set, open_entry/materialize
+    # refuse to read a different file (symlink swap, replacement) than the
+    # one that was scanned.
+    source_dev: int | None = None
+    source_ino: int | None = None
     info: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -72,6 +84,18 @@ def _safe_zip_rel(raw: str) -> tuple[str, bool]:
     return "/".join(parts), is_dir
 
 
+def _special_kind(mode: int) -> str:
+    if stat.S_ISFIFO(mode):
+        return "FIFO"
+    if stat.S_ISSOCK(mode):
+        return "socket"
+    if stat.S_ISCHR(mode):
+        return "device a caratteri"
+    if stat.S_ISBLK(mode):
+        return "device a blocchi"
+    return "voce speciale"
+
+
 class DirSource:
     kind = "dir"
 
@@ -85,6 +109,7 @@ class DirSource:
     def _scan(self) -> None:
         stack: list[tuple[str, str]] = [(str(self.root), "")]
         seen: set[str] = set()
+        checked = 0
         while stack:
             disk_dir, rel_dir = stack.pop()
             try:
@@ -92,6 +117,9 @@ class DirSource:
             except OSError as exc:
                 raise OptimizerError(f"impossibile leggere {disk_dir}: {exc}") from exc
             for child in children:
+                checked += 1
+                if checked % 512 == 0 and abort_requested():
+                    raise OptimizerError("elaborazione interrotta durante la scansione")
                 rel = posixpath.join(rel_dir, child.name) if rel_dir else child.name
                 try:
                     if child.is_symlink():
@@ -102,9 +130,12 @@ class DirSource:
                         self.directories.append(rel)
                         stack.append((child.path, rel))
                         continue
-                    if not child.is_file(follow_symlinks=False):
-                        continue
                     st = child.stat(follow_symlinks=False)
+                    if not stat.S_ISREG(st.st_mode):
+                        self.warnings.append(
+                            f"{_special_kind(st.st_mode)} ignorato: {rel}"
+                        )
+                        continue
                 except OSError as exc:
                     raise OptimizerError(f"impossibile leggere {child.path}: {exc}") from exc
                 if rel in seen:
@@ -117,27 +148,121 @@ class DirSource:
                         size=st.st_size,
                         kind=classify(rel),
                         mtime_ns=st.st_mtime_ns,
+                        source_dev=st.st_dev,
+                        source_ino=st.st_ino,
                     )
                 )
         self.entries.sort(key=lambda e: e.rel)
         self.directories = sorted(set(self.directories))
 
+    def _lstat(self, entry: Entry) -> os.stat_result:
+        try:
+            st = os.lstat(self.root / Path(entry.rel))
+        except OSError as exc:
+            raise OptimizerError(f"impossibile leggere {entry.rel}: {exc}") from exc
+        if not stat.S_ISREG(st.st_mode):
+            raise OptimizerError(
+                f"sorgente non più un file regolare (symlink o voce speciale): {entry.rel}"
+            )
+        return st
+
     def fingerprint(self, entry: Entry) -> str:
-        st = (self.root / Path(entry.rel)).stat()
-        return f"dir:{st.st_size}:{st.st_mtime_ns}"
+        # lstat, not stat: a symlink swapped in after the scan must not be
+        # fingerprinted as if it were the scanned file.  dev+ino make a
+        # same-size/same-mtime replacement produce a different fingerprint.
+        st = self._lstat(entry)
+        return f"dir:{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+
+    def _open_verified(self, entry: Entry) -> int:
+        """Open *entry* without following symlinks and verify its identity.
+
+        Every path component below the (user-chosen) root is opened with
+        O_NOFOLLOW relative to its parent directory fd, so neither the file
+        nor an intermediate directory can be swapped for a symlink between
+        scan and read.  When the entry carries scan identity (dev/ino), the
+        opened file must match it and the scanned size.
+        """
+        parts = Path(entry.rel).parts
+        if not parts or Path(entry.rel).is_absolute() or ".." in parts:
+            raise OptimizerError(f"percorso sorgente non valido: {entry.rel!r}")
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        fds: list[int] = []
+        try:
+            dir_fd = os.open(self.root, flags | getattr(os, "O_DIRECTORY", 0))
+            fds.append(dir_fd)
+            for part in parts[:-1]:
+                dir_fd = os.open(
+                    part,
+                    flags | nofollow | getattr(os, "O_DIRECTORY", 0),
+                    dir_fd=dir_fd,
+                )
+                fds.append(dir_fd)
+            # O_NONBLOCK so a FIFO swapped in cannot block the open before
+            # the fstat check below rejects it; harmless for regular files.
+            fd = os.open(
+                parts[-1],
+                flags | nofollow | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=dir_fd,
+            )
+            fds.append(fd)
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OptimizerError(
+                    f"sorgente non è un file regolare: {entry.rel}"
+                )
+            if entry.source_dev is not None and (
+                st.st_dev != entry.source_dev
+                or st.st_ino != entry.source_ino
+                or st.st_size != entry.size
+            ):
+                raise OptimizerError(
+                    f"sorgente cambiata dopo la scansione: {entry.rel}"
+                )
+            return fd
+        except OptimizerError:
+            for fd in fds:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise
+        except OSError as exc:
+            for fd in fds:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise OptimizerError(
+                f"impossibile leggere {entry.rel}: {exc}"
+            ) from exc
+        finally:
+            # Directory fds are only needed to reach the file; the file fd
+            # itself is handed to the caller.
+            for fd in fds[:-1]:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
     @contextmanager
     def open_entry(self, entry: Entry) -> Iterator[object]:
+        fd = self._open_verified(entry)
         try:
-            with open(self.root / Path(entry.rel), "rb") as f:
+            with os.fdopen(fd, "rb") as f:
                 yield f
         except OSError as exc:
             raise OptimizerError(f"impossibile leggere {entry.rel}: {exc}") from exc
 
     @contextmanager
     def materialize(self, entry: Entry, temp_dir: Path) -> Iterator[tuple[Path, str | None]]:
-        path = self.root / Path(entry.rel)
-        yield path, None
+        # Verify identity/no-symlink before handing the path to external
+        # tools.  A residual TOCTOU window remains while the tool reopens
+        # the path by name; closing it would require copying every local
+        # file to temp first.
+        fd = self._open_verified(entry)
+        os.close(fd)
+        yield self.root / Path(entry.rel), None
 
     def close(self) -> None:
         pass
@@ -173,22 +298,39 @@ class ZipSource:
         zf = self._zip()
         file_names: dict[str, int] = {}
         dir_names: set[str] = set()
-        for info in zf.infolist():
+        for index, info in enumerate(zf.infolist()):
+            if index and index % 1024 == 0 and abort_requested():
+                raise OptimizerError("elaborazione interrotta durante la scansione")
             rel, is_dir = _safe_zip_rel(info.filename)
             if info.flag_bits & 0x1:
                 raise OptimizerError(
                     f"archivio protetto da password: voce cifrata {rel!r}"
                 )
+            mode = info.external_attr >> 16
             if is_dir:
+                if stat.S_ISLNK(mode):
+                    self.warnings.append(
+                        f"voce symlink a directory ignorata: {rel}"
+                    )
+                    continue
                 dir_names.add(rel)
                 continue
             n = file_names.get(rel, 0) + 1
             file_names[rel] = n
-            key = rel if n == 1 else f"{rel}#dup{n}"
-            mode = info.external_attr >> 16
+            # The key is the entry's position in the archive, never derived
+            # from its name: a name-derived key (``a.txt#dup2``) can collide
+            # with a literal entry of that name and silently read the wrong
+            # content.  Uniqueness is checked fail-closed.
+            key = f"zip-entry:{index}"
+            if key in self._infos:
+                raise OptimizerError(f"chiave ZIP duplicata: {key}")
             if stat.S_ISLNK(mode):
                 self.warnings.append(
                     f"voce symlink copiata come file normale: {rel}"
+                )
+            elif stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                self.warnings.append(
+                    f"voce {_special_kind(mode)} copiata come file normale: {rel}"
                 )
             self.entries.append(
                 Entry(
@@ -199,7 +341,6 @@ class ZipSource:
                     mtime_ns=zip_timestamp(info),
                     crc=info.CRC,
                     duplicate=n - 1,
-                    info=info,
                 )
             )
             self._infos[key] = info

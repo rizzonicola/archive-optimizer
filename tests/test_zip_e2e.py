@@ -91,6 +91,19 @@ class ZipCliTests(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertTrue(all(r["status"] == "copied" for r in rows))
 
+    def test_duplicate_name_key_collision_trio(self):
+        # S2 regression: the second a.txt must not read a.txt#dup2 content.
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("a.txt", b"FIRST")
+            z.writestr("a.txt", b"SECOND-DUP")
+            z.writestr("a.txt#dup2", b"LITERAL")
+        proc = self._run()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.out / "a.txt").read_bytes(), b"FIRST")
+        self.assertEqual((self.out / "a.dup1.txt").read_bytes(), b"SECOND-DUP")
+        self.assertEqual((self.out / "a.txt#dup2").read_bytes(), b"LITERAL")
+        self.assertEqual(len(read_report(self.report)), 3)
+
     def test_corrupt_member_fails_but_others_are_saved(self):
         make_zip_archive(
             self.zip,
@@ -146,7 +159,10 @@ class ZipCliTests(unittest.TestCase):
         )
         proc = self._run("--sample", "2")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        outputs = sorted(p.name for p in self.out.iterdir() if p.is_file())
+        outputs = sorted(
+            p.name for p in self.out.iterdir()
+            if p.is_file() and p.name != ".opt-lock"
+        )
         self.assertEqual(len(outputs), 2)
         self.assertEqual(len(read_report(self.report)), 2)
 

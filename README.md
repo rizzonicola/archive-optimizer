@@ -12,7 +12,8 @@ codes.
 
 There is also a local browser interface: `python3 gui.py`. It is served by
 Python's standard library on `127.0.0.1`, never uploads files, and exposes the
-same settings with a live progress panel.
+the same conversion settings (the report path is generated per run)
+with a live progress panel.
 
 ## Safety guarantees
 
@@ -24,33 +25,73 @@ same settings with a live progress panel.
   original is copied unchanged** and the reason is written to the report.
 - JSON and other unsupported files are copied byte-for-byte and checked with
   SHA-256.
-- Name collisions never overwrite anything: the file is copied with a `.dupN`
-  suffix or marked as a conflict.
+- Name collisions do not overwrite anything silently: the file is renamed
+  with a `.dupN` suffix or marked as a conflict. The only replacements are
+  the ones you explicitly authorise with `--overwrite`, or a `--resume`
+  replacement of an output whose size and SHA-256 still match the state
+  record (a hand-edited output is a conflict, not something to destroy).
 - An exclusive lock on the output directory prevents two runs from writing to
-  the same destination at the same time.
+  the same destination at the same time. The lock is acquired before the
+  state database is opened and before the plan is built, so a second run
+  fails without creating state or planning against a changing output. The
+  empty `.opt-lock` file deliberately stays in the output afterwards:
+  unlinking it would reopen a race where two processes could both hold the
+  lock. A source file named `.opt-lock` (or another reserved staging/temp
+  name, or a name that collides only under case-folding/Unicode
+  normalisation) is renamed with a `.dupN` suffix instead of colliding.
+- `--report`, `--state-db`, and `--temp-dir` must live outside both the
+  input and the output, must not alias them (hardlinks included), and must
+  not be directories, FIFOs, or devices. An existing report is never
+  overwritten silently: the run fails closed unless `--overwrite` or
+  `--resume` explicitly allows replacing it. Parent directories are checked
+  for writability before any conversion starts.
+- `--dry-run` takes no lock and writes nothing (it does not even create the
+  output directory); its plan reflects the output at scan time and can go
+  stale if the output changes before the real run. `--dry-run` cannot be
+  combined with `--resume`.
 - Symbolic links in a directory input are skipped with a warning.
 
 ## Requirements
 
-- Python 3.12 or newer (tested with Python 3.14.10).
-- `cjxl` and `djxl` (libjxl).
-- `exiftool` with JXL write support (12.23 or newer).
-- FFmpeg with the `libsvtav1` encoder; `libopus` only when using
-  `--audio-mode opus`.
+- Python 3.12 or newer (tested with 3.12.3 and 3.14.10).
+- `cjxl` and `djxl` (libjxl) 0.7.0 or newer, with the options this program
+  uses; this is checked at startup. JPEG XL effort is limited to what the
+  installed `cjxl` supports: at most 9 with libjxl 0.7, up to 10 with newer
+  releases.
+- `exiftool` 12.23 or newer with JXL write support, also checked at startup.
+  An older ExifTool, or one that cannot write JXL, disables photo conversion
+  (photos are copied unchanged) instead of failing file by file.
+- FFmpeg with the `libsvtav1` encoder and `-fps_mode` support, checked at
+  startup; `libopus` only when using `--audio-mode opus`.
 - `ffprobe`.
 
 There is no Python package to install: clone the repository and run
 `archive_optimizer.py` with Python 3.12+. Only the external media tools need to
 be present.
 
-### Debian 13+ and Ubuntu 24.04+
+### Ubuntu 24.04
 
 ```bash
 sudo apt update
 sudo apt install python3 libjxl-tools libimage-exiftool-perl ffmpeg
 ```
 
-The distribution FFmpeg includes SVT-AV1 on these releases.
+Photo conversion is verified with the Ubuntu 24.04 apt packages (libjxl
+0.7.0, ExifTool 12.76, Python 3.12.3); with libjxl 0.7 the JPEG XL effort is
+capped at 9. Video conversion additionally needs the distribution FFmpeg to
+provide `libsvtav1` and `-fps_mode`: the startup check reports whether it
+does, and videos are copied unchanged when it does not.
+
+### Debian 13
+
+```bash
+sudo apt update
+sudo apt install python3 libjxl-tools libimage-exiftool-perl ffmpeg
+```
+
+This recipe is expected to work but has not been verified on Debian 13 yet;
+the startup capability check is the deciding test, and anything it rejects
+falls back to copying files unchanged.
 
 ### Fedora
 
@@ -58,7 +99,10 @@ The distribution FFmpeg includes SVT-AV1 on these releases.
 sudo dnf install python3 libjxl-utils perl-Image-ExifTool ffmpeg-free
 ```
 
-`ffmpeg-free` provides `ffmpeg` and `ffprobe` with the SVT-AV1 encoder.
+Not verified on Fedora yet: `ffmpeg-free` must provide `ffmpeg`/`ffprobe`
+with the `libsvtav1` encoder and `-fps_mode` support for video conversion.
+The startup check reports what the installed tools can actually do, and
+unsupported conversions fall back to copying files unchanged.
 
 ### Arch Linux and derivatives
 
@@ -77,15 +121,19 @@ nix shell nixpkgs#python3 nixpkgs#ffmpeg-full nixpkgs#libjxl nixpkgs#exiftool
 
 ### Other distributions
 
-Install Python 3.12+, the libjxl command-line tools (`cjxl`, `djxl`), ExifTool,
-and an FFmpeg build with `libsvtav1`, then clone the repository and run
+Install Python 3.12+, the libjxl command-line tools (`cjxl`, `djxl`) 0.7.0 or
+newer, ExifTool 12.23 or newer with JXL write support, and an FFmpeg build
+with `libsvtav1` and `-fps_mode`, then clone the repository and run
 `python3 archive_optimizer.py`. At startup the tool prints the binaries it
-found, their versions, and whether photo and video conversion are available. If
-photo or video tools are missing, the corresponding files are copied without
-conversion.
+found, their versions, and whether photo and video conversion are available,
+based on probing the actual tool capabilities (options, JXL write support,
+encoders), not just their presence. If photo or video tools are missing or
+too old, the corresponding files are copied without conversion and the
+reason is printed.
 
 Versions used for testing: libjxl 0.13.0, FFmpeg 9.0.2 (with SVT-AV1 4.1.0 and
-libopus), ExifTool 13.60, on NixOS 26.11.
+libopus), ExifTool 13.60, on NixOS 26.11; and the Ubuntu 24.04 apt packages
+libjxl 0.7.0 and ExifTool 12.76 with Python 3.12.3 for photo conversion.
 
 ## Quick start
 
@@ -134,8 +182,11 @@ python3 archive_optimizer.py \
 python3 gui.py
 ```
 
-The command starts a local server, prints a URL containing a one-time token,
-and opens it in the default browser. Use `--port 8766` to change the port and
+The command starts a local server, prints a URL containing a per-session
+token, and opens it in the default browser. The page removes the token from
+the address bar and sends it as a header on API calls; the token is valid for
+the life of the GUI process, so treat the printed URL as a local credential
+and do not share it. Use `--port 8766` to change the port and
 `--no-browser` to only print the URL.
 
 The page exposes:
@@ -237,7 +288,8 @@ Photos are always verified, even without `--verify`:
 - **JPEG q100:** `cjxl --lossless_jpeg=1`, then `djxl` reconstructs the JPEG
   and the SHA-256 must match the original. The reconstruction is byte-identical.
 - **JPEG q<100:** `djxl` decodes to display-referred sRGB and FFmpeg computes
-  SSIM against the source. The result must be at least **0.98**. If it is not,
+  SSIM (colour, alpha, per-channel minima, and a local block-difference
+  check) against the source. The global result must be at least **0.98**. If it is not,
   the photo is retried at q90, q92, q94, then q96, and the first attempt that
   passes the floor and is smaller than the original is kept. If every attempt
   fails, the original is copied. The original ICC profile is extracted with
@@ -257,13 +309,17 @@ Videos are compared with `ffprobe` before and after:
 - number and type of streams, codec, display resolution, fps, aspect ratio, bit
   depth, color/HDR, language, title, and disposition;
 - chapters (count, titles, times);
-- container tags (title, artist, creation time, location, etc.);
-- duration;
-- audio codec and sample rate when audio is copied;
-- subtitle text when `mov_text` is converted to SRT.
+- container and stream tags, symmetrically (tags added by the conversion
+  fail the check too, outside a declared technical allowlist);
+- duration, start offset, and the video packet timestamp sequence;
+- copied audio, subtitle, attachment, and data streams by content hash;
+  subtitle cue text and timing; Opus sample rate, channels, and bitrate.
 
-With `--verify`, the comparison adds strict checks on all main EXIF fields,
-XMP package presence, and a full decode of the AV1 video stream.
+With `--verify`, photo metadata comparison becomes strict (full EXIF, XMP
+content, IPTC/Photoshop) and every stream of both source and output is fully
+decoded with errors treated as failures. Without `--verify`, canonical photo
+fields and XMP content are still compared, and metadata stripping fails if
+any embedded tag survives outside orientation/ICC.
 
 ## State, resume, and report
 
@@ -277,16 +333,38 @@ source_sha256, dest_sha256, updated_at`
 
 A sample is in [`examples/report.csv`](examples/report.csv).
 
-Resume treats a file as unchanged when its fingerprint, parameters, and output
-size and SHA-256 still match. A changed source is reprocessed. Changed
-parameters invalidate old records, so the affected files are converted again.
+Resume treats a file as unchanged only when its source fingerprint (device,
+inode, size, and mtime for directory input; CRC and size for ZIP entries),
+its recorded source SHA-256, its conversion parameters, and the output size
+and SHA-256 all still match the state record. A changed source is
+reprocessed, and a file that was merely copied because tools were missing is
+converted once conversion becomes possible. Changed parameters invalidate old
+records. Note the cost: `--resume` re-reads and re-hashes every recorded
+source and destination, so resuming a large archive costs a full read of
+both.
+
+The report describes the current run: every selected file gets exactly one
+row, unchanged files resumed from state are shown as `skipped` (not as the
+historical `copied`/`converted`), and failed, conflicting, and
+interrupted/not-yet-processed files are rows too. Results finished by
+workers during an interruption shutdown are collected and recorded before
+the report and summary are written. If writing the report or saving state
+fails, that failure is counted in the summary and reflected in the exit code
+instead of being hidden behind a clean-looking summary.
 
 Exit codes:
 
 - `0`: completed;
-- `1`: configuration, tool, or state error;
+- `1`: configuration, path-validation, tool, state, or report error (the
+  run did not complete cleanly; a report may be missing);
 - `2`: completed with at least one failed file (see the report);
 - `130`: interrupted; use `--resume`.
+
+One ambiguity is kept for compatibility: `argparse` also exits with `2` for
+command-line syntax errors. The two cases are distinguishable — a syntax
+error prints the usage message to stderr and starts no work and writes no
+report, while exit `2` after a run prints a summary and writes the CSV
+report listing the failed files.
 
 ## ZIP behavior
 
@@ -319,8 +397,9 @@ In all of these cases the file is copied unchanged, not converted:
 Other known limits:
 
 - RAW, HEIC, and unlisted formats are not converted: they are copied.
-- XMP metadata is not compared byte-for-byte; without `--verify`, canonical
-  fields and package presence are checked.
+- XMP metadata is compared by parsed content, not byte-for-byte; properties
+  ExifTool cannot parse fall back to an exact packet hash, which can cause a
+  conservative copy.
 - Video AV1 conversion is lossy at the profile CRFs; it is not intended for
   intermediate masters. Use `--crf 0` for a lossless encode, knowing it may be
   larger than the original (in which case the original is kept).
@@ -334,8 +413,15 @@ Other known limits:
   conflict: use `--overwrite` or remove the orphan.
 - There is no parity check and no output encryption.
 - Directories do not keep their mtime; files do.
-- Symbolic links in a directory input are ignored. Symlink entries inside a ZIP
-  are treated as normal files (the link content).
+- File permissions (mode), ownership, ACLs, and extended attributes are not
+  preserved: outputs are created with restrictive permissions and directory
+  permissions follow the process umask. An executable input file therefore
+  does not stay executable in the output.
+- Symbolic links in a directory input are ignored (skipped with a warning,
+  not reproduced in the output). Symlink entries inside a ZIP are treated as
+  normal files (the link content).
+- The empty `.opt-lock` file remains in the output directory after every
+  run; see the safety section for why it is not removed.
 - Not tested on Windows, macOS, or network filesystems.
 
 ## Programmatic events
@@ -361,8 +447,9 @@ nix shell nixpkgs#python3 nixpkgs#ffmpeg-full nixpkgs#libjxl nixpkgs#exiftool \
 If the tools are not on `PATH`, the photo/video conversion tests are skipped
 automatically and the logic, ZIP, CLI, and GUI tests still run.
 
-Result in the development environment: **77 tests, all passing** (about 30
-seconds). Coverage includes:
+Result in the development environment (libjxl 0.7.0, ExifTool 12.76,
+FFmpeg 9.1): **194 tests, all passing** (about 97 seconds), including real
+photo conversion with the Ubuntu 24.04 apt tool versions. Coverage includes:
 
 - byte-identical JPEG reconstruction and EXIF/GPS/date/XMP metadata;
 - default metadata removal with orientation and ICC preservation;
@@ -411,3 +498,8 @@ Not covered by the automated suite:
 | `examples/report.csv` | sample report |
 | `PRODUCT.md` | product truth and constraints |
 | `DESIGN.md` | durable visual system and component rules |
+
+## License
+
+Archive Optimizer is free software licensed under the GNU General Public
+License v3.0. See [`LICENSE`](LICENSE) for the full text.
