@@ -61,6 +61,7 @@ class Entry:
     # one that was scanned.
     source_dev: int | None = None
     source_ino: int | None = None
+    source_ctime_ns: int | None = None
     info: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -150,6 +151,7 @@ class DirSource:
                         mtime_ns=st.st_mtime_ns,
                         source_dev=st.st_dev,
                         source_ino=st.st_ino,
+                        source_ctime_ns=st.st_ctime_ns,
                     )
                 )
         self.entries.sort(key=lambda e: e.rel)
@@ -171,7 +173,7 @@ class DirSource:
         # fingerprinted as if it were the scanned file.  dev+ino make a
         # same-size/same-mtime replacement produce a different fingerprint.
         st = self._lstat(entry)
-        return f"dir:{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+        return f"dir:{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
 
     def _open_verified(self, entry: Entry) -> int:
         """Open *entry* without following symlinks and verify its identity.
@@ -215,6 +217,12 @@ class DirSource:
                 st.st_dev != entry.source_dev
                 or st.st_ino != entry.source_ino
                 or st.st_size != entry.size
+                # Inode numbers are reused after unlink+recreate (seen on
+                # CI runners): mtime/ctime distinguish the replacement.
+                or (entry.mtime_ns is not None
+                    and st.st_mtime_ns != entry.mtime_ns)
+                or (entry.source_ctime_ns is not None
+                    and st.st_ctime_ns != entry.source_ctime_ns)
             ):
                 raise OptimizerError(
                     f"sorgente cambiata dopo la scansione: {entry.rel}"
