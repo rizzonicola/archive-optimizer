@@ -145,7 +145,12 @@ class ZipCliTests(unittest.TestCase):
         )
         temp = self.root / "extract"
         before = sha256(self.zip)
-        proc = self._run("--temp-dir", temp)
+        # PNG -> JXL is lossless (-d 0): at effort 3 cjxl 0.7 produces a
+        # file larger than this PNG, so the optimizer correctly keeps the
+        # original and no .jxl appears (CI run #5). Effort 7, the product
+        # default, wins easily and is still fast on this fixture; the
+        # later --jxl-effort overrides the one in _run.
+        proc = self._run("--temp-dir", temp, "--jxl-effort", "7")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(sha256(self.zip), before)
         self.assertTrue((self.out / "Foto" / "photo.jxl").is_file())

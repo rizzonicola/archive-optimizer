@@ -190,7 +190,14 @@ class PhotoIntegrationTests(unittest.TestCase):
                 self.skipTest("ExifTool non ha incorporato il profilo ICC")
             results[name] = (png, sha256(png), raw_pixel_hash(png), icc_bytes(png))
         before = tree_state(self.src)
-        proc = self._run("--verify", "--keep-metadata")
+        # PNG -> JXL is lossless (-d 0): at effort 3 cjxl 0.7 produces a
+        # file larger than these PNGs, so the optimizer correctly keeps
+        # the originals and no .jxl appears (CI run #5). Effort 7, the
+        # product default, wins easily and is still fast on these
+        # fixtures; the later --jxl-effort overrides the one in _run.
+        proc = self._run(
+            "--verify", "--keep-metadata", "--jxl-effort", "7",
+        )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(tree_state(self.src), before)
 
