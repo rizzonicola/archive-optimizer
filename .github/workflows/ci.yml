@@ -11,23 +11,27 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
   logic:
     name: Logic (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Compile
         run: python -m compileall -q archive_optimizer.py gui.py optimizer tests
       - name: Unit, CLI, ZIP and GUI tests
+        timeout-minutes: 10
         run: >-
           python -m unittest
           tests.test_unit
@@ -41,13 +45,14 @@ jobs:
   media-ubuntu-2404:
     name: Media tools from Ubuntu 24.04 apt
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install media tools
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           sudo apt-get install -y libjxl-tools libimage-exiftool-perl ffmpeg
@@ -55,5 +60,26 @@ jobs:
           djxl --version
           exiftool -ver
           ffmpeg -hide_banner -version | head -1
-      - name: Full test suite
-        run: python -m unittest discover -s tests -v
+      # One step per module: a slow or killed module is identifiable from
+      # the run page, and its timeout fails that step instead of the job
+      # being killed anonymously mid-suite.
+      - name: Unit and bonifica tests
+        timeout-minutes: 5
+        run: >-
+          python -m unittest
+          tests.test_unit
+          tests.test_bonifica_util_report
+          tests.test_bonifica_media
+          -v
+      - name: CLI and ZIP tests
+        timeout-minutes: 5
+        run: python -m unittest tests.test_cli_e2e tests.test_zip_e2e -v
+      - name: GUI tests
+        timeout-minutes: 5
+        run: python -m unittest tests.test_gui -v
+      - name: Photo tests (real cjxl/djxl/ExifTool)
+        timeout-minutes: 10
+        run: python -m unittest tests.test_photo_e2e -v
+      - name: Video tests (real SVT-AV1)
+        timeout-minutes: 10
+        run: python -m unittest tests.test_video_e2e -v
