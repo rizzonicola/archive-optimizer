@@ -68,7 +68,7 @@ def make_video(
         "-i", srt, "-i", chapters, "-t", str(duration),
         "-map", "0:v:0", "-map", "1:a:0", "-map", "2:s:0",
         "-map_chapters", "3",
-        "-c:v", codec, "-pix_fmt", pix_fmt, "-crf", crf,
+        "-c:v", codec, "-preset", "ultrafast", "-pix_fmt", pix_fmt, "-crf", crf,
         "-c:a", "aac", "-b:a", "128k", "-c:s", "srt",
         "-metadata", "title=Test Title",
         "-metadata", "artist=Test Artist",
@@ -104,7 +104,7 @@ def make_mp4_with_mov_text(path: Path, *, duration: float = 4.0) -> None:
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
         "-i", srt, "-t", str(duration),
         "-map", "0:v:0", "-map", "1:a:0", "-map", "2:s:0",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "20",
         "-c:a", "aac", "-b:a", "128k", "-c:s", "mov_text",
         "-metadata", "title=MP4 Title",
         "-metadata:s:a:0", "language=eng",
@@ -131,7 +131,10 @@ class VideoIntegrationTests(unittest.TestCase):
         return run_ok(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "900", "--verify", "--video-jobs", "1", *extra,
+            "--timeout", "300", "--verify", "--video-jobs", "1",
+            # Preset 6 (product default) is minutes per clip on CI runners;
+            # these tests assert streams/metadata/verify, not encode speed.
+            "--preset", "12", *extra,
         )
 
     def test_av1_conversion_preserves_streams_metadata_chapters(self):
@@ -186,7 +189,7 @@ class VideoIntegrationTests(unittest.TestCase):
             "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30",
             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
             "-t", "4", "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "18",
             "-c:a", "aac", "-b:a", "128k", source,
         )
         rotated = self.src / "rotated-source.mp4"
@@ -286,7 +289,7 @@ class VideoIntegrationTests(unittest.TestCase):
         proc = run_cli(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "900", "--crf", "0",
+            "--timeout", "300", "--preset", "12", "--crf", "0",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         output = self.out / "piccolo.mkv"
@@ -321,7 +324,7 @@ class VideoIntegrationTests(unittest.TestCase):
         proc = run_cli(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "900",
+            "--timeout", "300", "--preset", "12",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         output = self.out / "hdr.mkv"

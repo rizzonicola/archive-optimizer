@@ -71,7 +71,10 @@ class PhotoIntegrationTests(unittest.TestCase):
         return run_ok(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "600", "--jobs", "2", *extra,
+            "--timeout", "300", "--jobs", "2",
+            # Effort 7 (product default) is slow on CI runners; these tests
+            # assert metadata/pixels, not compression ratio.
+            "--jxl-effort", "3", *extra,
         )
 
     def test_jpeg_lossless_and_metadata(self):

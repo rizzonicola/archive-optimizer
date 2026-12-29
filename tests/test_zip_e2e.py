@@ -64,7 +64,7 @@ class ZipCliTests(unittest.TestCase):
         return run_cli(
             "--input", self.zip, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "600", *extra,
+            "--timeout", "300", "--jxl-effort", "3", *extra,
         )
 
     def test_unicode_directories_duplicates_and_json(self):
