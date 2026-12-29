@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -449,6 +450,118 @@ class RunStateTests(unittest.TestCase):
         with self.assertRaises(gui.BadConfig) as caught:
             state.stop()
         self.assertEqual(caught.exception.status, 409)
+
+
+class StaticGuiTests(unittest.TestCase):
+    """Theme/language/custom-preset contract of the static GUI files."""
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        cls.html = (root / "gui" / "index.html").read_text(encoding="utf-8")
+        cls.css = (root / "gui" / "style.css").read_text(encoding="utf-8")
+        cls.js = (root / "gui" / "app.js").read_text(encoding="utf-8")
+
+    def test_graphite_teal_palette_no_orange(self):
+        self.assertIn("#181b1f", self.css)
+        self.assertIn("#2dd4bf", self.css)
+        self.assertNotIn("#e4572e", self.css)
+        self.assertNotIn("#b93a17", self.css)
+
+    def test_theme_and_language_settings(self):
+        for marker in ('id="settingsBox"', 'id="langSelect"', 'id="themeSelect"',
+                       'name="langPref"', 'name="themePref"',
+                       'value="it"', 'value="en"', 'value="fr"',
+                       'value="light"', 'value="dark"', 'value="system"'):
+            self.assertIn(marker, self.html)
+        # Custom segmented pills, not native selects.
+        self.assertNotIn("<select id=\"langSelect\"", self.html)
+        self.assertNotIn("<select id=\"themeSelect\"", self.html)
+        self.assertIn("seg-pill", self.html)
+        self.assertIn(".seg-option input:checked+.seg-pill", self.css)
+        self.assertIn(".seg-option input:focus-visible+.seg-pill", self.css)
+        self.assertIn("archivio-lang", self.js)
+        self.assertIn("archivio-theme", self.js)
+        # Theme mechanism: explicit light and dark rules plus system media.
+        self.assertIn(':root[data-theme="light"]', self.css)
+        self.assertIn(':root[data-theme="dark"]', self.css)
+        self.assertIn(':root[data-theme="system"]', self.css)
+        self.assertIn("prefers-color-scheme:light", self.css)
+        self.assertIn("document.documentElement.dataset.theme", self.js)
+        self.assertIn("dataset.resolvedTheme", self.js)
+        # Language system option resolves from navigator, English fallback.
+        self.assertIn("resolveLanguage", self.js)
+        self.assertIn("nav.languages", self.js)
+        self.assertIn('return "en"', self.js)
+        self.assertIn('"languagechange"', self.js)
+        self.assertIn('currentLangPref = "system"', self.js)
+
+    def test_every_i18n_key_exists_in_all_languages(self):
+        keys = set(re.findall(r'data-i18n(?:-html)?="([^"]+)"', self.html))
+        keys |= {pair.split(":")[1] for value in
+                 re.findall(r'data-i18n-attr="([^"]+)"', self.html)
+                 for pair in value.split(";")}
+        self.assertGreater(len(keys), 50)
+        for lang in ("it", "en", "fr"):
+            block = re.search(rf"^  {lang}: \{{(.*?)^  \}},", self.js,
+                              re.M | re.S)
+            self.assertIsNotNone(block, lang)
+            defined = set(re.findall(r"(?:^|,)\s*(\w+):", block.group(1), re.M))
+            self.assertEqual(keys - defined, set(), f"{lang} missing keys")
+            # Dictionaries stay in lockstep with each other too.
+            if lang == "it":
+                italian = defined
+            else:
+                self.assertEqual(defined, italian, f"{lang} keys differ")
+
+    def test_settings_is_gear_icon_only(self):
+        summary = re.search(
+            r'<summary class="settings-gear".*?</summary>', self.html, re.S)
+        self.assertIsNotNone(summary)
+        self.assertIn("<svg", summary.group(0))
+        self.assertNotIn("Impostazioni</span>", summary.group(0))
+        self.assertIn('aria-label="Impostazioni"', summary.group(0))
+        self.assertIn(".settings>summary.settings-gear", self.css)
+        self.assertIn('event.key === "Escape"', self.js)
+
+    def test_github_buttons_follow_theme(self):
+        for selector in (".github-link:hover", ".info-link:hover",
+                         ".info-link:focus-visible"):
+            self.assertIn(selector, self.css)
+        self.assertNotIn("background:var(--ink);color:var(--panel-text)",
+                         self.css)
+
+    def test_custom_preset_unchecks_every_card(self):
+        self.assertIn('presetsGroup.dataset.state = matched ? "preset" : "custom"',
+                      self.js)
+        self.assertIn("radio.checked = radio.value === matched", self.js)
+        self.assertIn('.presets[data-state="custom"]', self.css)
+        # Moving either slider syncs immediately, on the input event.
+        self.assertIn('photoQuality.addEventListener("input"', self.js)
+        self.assertIn('videoCrf.addEventListener("input"', self.js)
+        self.assertIn("syncPresetState(); });", self.js)
+
+    def test_settings_stability_and_hot_path_caching(self):
+        # Gear icon is exactly centred; no backdrop-filter repaint cost.
+        self.assertIn("place-items:center", self.css)
+        self.assertIn(".settings>summary.settings-gear svg{display:block",
+                      self.css)
+        self.assertNotIn("backdrop-filter", self.css)
+        # Progress animates on the compositor, not via width layout.
+        self.assertIn("transform:scaleX(0)", self.css)
+        self.assertIn("barFill.style.transform", self.js)
+        self.assertNotIn("barFill.style.width", self.js)
+        # Static DOM cached once; hot paths do not rescan the document.
+        for token in ("i18nTextNodes", "langRadios", "themeRadios",
+                      "profileRadios", "formControls", "darkSchemeQuery"):
+            self.assertIn(token, self.js)
+        self.assertEqual(self.js.count("querySelectorAll"), 7)
+        # Missing matchMedia / settings failure cannot block the form.
+        self.assertIn('typeof window.matchMedia === "function"', self.js)
+        self.assertIn("try { applyTheme(currentTheme); }", self.js)
+        self.assertIn("try { applyLanguage(currentLangPref); }", self.js)
+        # Slider input writes preset DOM only on state change.
+        self.assertIn("if (matched === lastMatchedPreset) return;", self.js)
 
 
 if __name__ == "__main__":

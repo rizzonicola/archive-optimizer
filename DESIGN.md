@@ -1,33 +1,27 @@
 ---
-name: Studio Archive
-description: A warm editorial paper workspace with a dark ink proof panel.
+name: Graphite Signal
+description: Graphite grey and aqua teal, in dark, light, and system themes.
 colors:
-  paper: "#f6f3ec"
-  paper-deep: "#efe9dc"
-  card: "#fffdf8"
-  ink: "#17202a"
-  ink-soft: "#2b3644"
-  muted: "#5a6572"
-  line: "#ddd4c3"
-  line-strong: "#c9bda3"
-  accent: "#e4572e"
-  accent-strong: "#b93a17"
-  accent-tint: "#fdeee7"
-  teal: "#0e7c6b"
-  teal-strong: "#0a5f52"
-  teal-tint: "#e3f2ee"
-  panel: "#17202a"
-  panel-soft: "#212d3a"
-  panel-line: "#364556"
-  panel-text: "#f6f3ec"
-  panel-muted: "#aeb9c4"
-  panel-accent: "#ffb59d"
-  panel-teal: "#7fd8c6"
-  danger: "#8a2b12"
+  graphite: "#181b1f"
+  graphite-raised: "#22262b"
+  graphite-secondary: "#2a2f35"
+  graphite-sunken: "#1a1e22"
+  text: "#eef2f4"
+  text-muted: "#9aa5ad"
+  signal-teal: "#2dd4bf"
+  signal-teal-bright: "#5eead4"
+  on-signal: "#081311"
+  failure-coral: "#ff8f85"
+  light-ground: "#eef1f2"
+  light-card: "#f8fafa"
+  light-text: "#1c2429"
+  light-muted: "#55636b"
+  light-teal: "#0d9488"
+  light-teal-strong: "#0f766e"
 typography:
-  display: "Iowan Old Style, Palatino, Georgia, serif"
-  body: "Avenir Next, Segoe UI, system-ui, sans-serif"
-  mono: "ui-monospace, SF Mono, Consolas, monospace"
+  display: "Adwaita Sans, Noto Sans, system-ui, sans-serif"
+  body: "Adwaita Sans, Noto Sans, system-ui, sans-serif"
+  mono: "Adwaita Mono, DejaVu Sans Mono, ui-monospace, monospace"
 radius:
   card: "18px"
   small: "12px"
@@ -35,89 +29,102 @@ radius:
   pill: "999px"
 ---
 
-# Studio Archive
+# Graphite Signal
 
-The interface is a bright editorial studio: warm paper, ink typography, one
-coral-orange action color, and a dark ink "proof panel" where progress,
-verification results, and savings are shown with maximum contrast. It
-replaces the previous dark Graphite Signal theme (December 2026 redesign).
+The project's original identity — graphite grey with a single aqua-teal
+signal — with the improved hierarchy of the December 2026 redesign:
+numbered steps, preset savings meters, and a distinct proof panel. The
+warm-paper/orange experiment was reverted at the owner's request; do not
+reintroduce a second accent color.
 
-## Principles
+## Themes
 
-1. **Paper first, proof dark.** Configuration happens on light paper; the run
-   panel is dark ink and sticky, so state is always visible while scrolling.
-2. **Numbered steps.** The form reads as a procedure: 01 origin/destination,
-   02 compression, 03 advanced. Step numbers are editorial circles, not icons.
-3. **One action color.** Coral-orange means "act / selected". Teal means
-   "verified / saved". Never swap their roles.
-4. **Guarantees up front.** Originals intact, decode verification, copy
-   fallback are stated in the masthead, before any control.
-5. **No external resources.** System font stacks only; the page must work
-   offline under the existing CSP.
+Three choices in the settings panel (topbar), as custom segmented radio
+pills with monitor/sun/moon icons: **system** (default), **light**, and
+**dark**. The choice is stored in `localStorage`
+(`archivio-theme`) and applied as `data-theme` on `<html>`; `system`
+follows `prefers-color-scheme` in CSS and updates live. `color-scheme`
+and `theme-color` follow the resolved theme. Because the CSP forbids
+inline scripts, `app.js` (deferred) applies the stored theme on load; a
+brief flash of the default is possible and accepted.
 
-## Color rules
+- **Dark** is the original graphite room: ground `#181b1f`, raised
+  `#22262b`, sunken inputs `#1a1e22`, text `#eef2f4`, muted `#9aa5ad`,
+  teal `#2dd4bf` / bright `#5eead4`, on-signal `#081311`, coral
+  `#ff8f85` for failures only.
+- **Light** is the same family inverted: cool grey ground `#eef1f2`,
+  card `#f8fafa`, text `#1c2429`, muted `#55636b`, teal darkened to
+  `#0d9488` / strong `#0f766e` so text and the CTA meet AA. The proof
+  panel stays dark graphite in both themes, so progress always reads as
+  the same instrument.
+- Teal means action, selection, progress, verification, and savings.
+  Coral means failure or destructive choices, nothing else.
 
-- `accent` (#e4572e) is for graphics, large display text, meters, and focus
-  rings' companion tint. It does **not** meet AA for small text on paper
-  (3.32:1), so small text and the CTA background use `accent-strong`
-  (#b93a17, 5.15:1 on paper, 5.71:1 with white text).
-- `teal` (#0e7c6b) is 4.61:1 on paper: acceptable for large text, icons, and
-  meters; small teal text uses `teal-strong` (#0a5f52, 6.84:1).
-- Body text is `ink` on `paper` (14.85:1). Secondary text is `muted`
-  (5.35:1). On the dark panel, `panel-text` is 14.85:1, `panel-muted`
-  8.25:1, `panel-accent` 9.67:1, `panel-teal` 9.82:1.
-- The savings block is solid teal with white text; it is the only saturated
-  block in the panel besides the progress bar.
+## Languages
 
-## Typography
+System (default), Italian, English, and French, chosen with custom
+segmented radio pills in the settings panel (never native selects) and
+stored in `localStorage` (`archivio-lang`). System resolves from
+`navigator.languages`: the first of Italian/English/French wins, otherwise
+English is the fallback; it re-resolves on `languagechange`. All static UI text uses
+`data-i18n` / `data-i18n-html` / `data-i18n-attr` keys resolved from the
+`I18N` dictionaries in `gui/app.js`; dynamic labels (status, slider
+notes, outcomes, log kinds, confirmations) go through `t()`. Every key
+must exist in all three dictionaries — a test enforces this. The
+optimizer backend's own technical messages (report reasons, tool
+warnings) remain Italian; the settings panel says so.
 
-- Display serif for the masthead headline, step numbers, preset names, the
-  progress percentage, and section titles in the footer. Italic accent word
-  in the headline carries the promise ("Gli originali restano.").
-- Sans for controls and body; mono for paths, values, tags, and log paths.
-- Numbers that change live (percent, stats, speed, ETA, slider values) use
-  tabular figures so the layout never jitters.
+## Layout and components
 
-## Components
-
-- **Topbar:** slim, translucent paper, brand mark + name, GitHub pill,
-  "Nessun upload" teal pill, ink status pill with state dot.
-- **Masthead:** kicker, large serif headline, lede, three guarantee cards,
-  closed by a 2px ink rule.
-- **Path fields:** two cards joined by an arrow connector (rotates vertical
-  on narrow screens); mono input on paper inset.
-- **Preset cards:** radio cards with name, ink tag pill (q/CRF), description,
-  a savings meter bar, and an uppercase savings label. Selected card gets an
-  accent-strong border, double ring, and tint gradient.
-- **Tuners:** large range inputs (44px tall) with a pill value output in
-  accent-strong; scale labels at both ends; note below.
-- **Metadata switch:** 56×32 switch, teal when on, full-row label target.
-- **Advanced:** numbered step containing a details disclosure; three-column
-  field grid collapsing to one; checkbox rows ≥44px, overwrite in danger.
-- **CTA:** full-width pill, accent-strong, 68px tall, arrow icon, one-line
-  note about interruption/resume and the CSV report.
-- **Proof panel:** dark ink, sticky on desktop, stacked below the form on
-  narrow screens. Kicker + serif title, huge tabular percentage, teal
-  progress bar, four stat tiles (converted teal, failed coral), speed/ETA,
-  current file with accent left border, summary with solid-teal savings
-  block, activity log with kind-colored left borders.
-- **Footer:** paper-deep colophon with project, open-source list with
-  licenses, and privacy note. GPL-3.0 is stated in the project column.
+- **Topbar:** brand, GitHub pill, "no upload" pill, gear-icon-only settings disclosure (44px round button, no label text; Esc or outside click closes it)
+  (custom segmented language + theme pills in a small panel), status pill with dot.
+- **Masthead:** kicker, large headline with the promise in teal, lede,
+  three guarantee cards, closed by a rule.
+- **Numbered steps:** 01 origin/destination (two cards joined by an
+  arrow), 02 compression, 03 advanced (details disclosure).
+- **Preset cards:** radio cards with name, q/CRF tag, description, and a
+  teal savings meter. Selected card: teal border, ring, and tint.
+  **Custom state:** when values match no preset, *no* card is checked
+  (visually, in the DOM, or for assistive tech), the cards dim, and a
+  solid teal "custom active" pill is the visible selection. The payload
+  sends the nearest profile name for backend compatibility, but the
+  explicit quality/CRF/metadata values are what the backend applies.
+- **Tuners:** large sliders with teal pill values and notes.
+- **Metadata switch:** teal when on, full-row target.
+- **CTA:** full-width teal pill, on-signal text, 62px tall.
+- **Proof panel:** dark graphite, sticky on desktop; huge tabular
+  percentage, teal progress bar, four stat tiles (converted teal,
+  failed coral), speed/ETA, summary with solid-teal savings block,
+  activity log with kind-colored borders.
+- **Footer:** project (GPL-3.0 stated), open-source credits, privacy.
 
 ## Accessibility
 
-- All interactive targets ≥44px; visible 3px focus ring (accent-strong on
-  paper, panel-accent on ink).
-- `aria-live` only for outcomes (run-done, errors, tools warning); the log
-  is not a live region.
-- `prefers-reduced-motion` disables animation and smooth scrolling.
-- Layout holds at 360px and 200% zoom without horizontal scrolling; long
-  paths wrap anywhere.
-- Contrast pairs above are the minimums; do not introduce lighter muted
-  text or accent small text without recalculating.
+- Targets ≥44px; visible 3px focus ring; `aria-live` only for outcomes.
+- `prefers-reduced-motion` honored; 360px and 200% zoom without
+  horizontal scrolling; long paths wrap anywhere.
+- Contrast: dark text/graphite and panel pairs exceed 7:1 for body;
+  light text/ground exceeds 12:1, light muted exceeds 5.5:1, light teal
+  strong on card exceeds 5:1. Recalculate before lightening any token.
+- State is never color alone: status dot plus word, selection border
+  plus tint plus checked radio, custom pill with text.
 
 ## Voice
 
-Italian, direct, concrete. Say what happens to the files, not marketing
-claims: "Se non conviene, copia invariata." Preset names stay Lossless /
-Consigliato / Compatto with honest tags (video CRF is never called lossless).
+Direct and concrete in all three languages. Preset names stay honest:
+video CRF is never called lossless, in any language.
+
+## Performance rules (desktop-first)
+
+- Static DOM (i18n nodes, radios, form controls, progress elements) is
+  cached once; slider input, language/theme switches, and poll progress
+  events never rescan the document, and preset DOM writes happen only
+  when the matched-preset state actually changes.
+- No `backdrop-filter` on the sticky topbar (solid graphite/grey ground);
+  the progress bar animates `transform: scaleX`, not width; log scrolling
+  is coalesced to one `requestAnimationFrame` per poll batch.
+- Settings are cosmetic: theme/language application is guarded so a
+  failure (denied storage, missing `matchMedia`, empty language list)
+  can never block the form or the start button.
+- Gear summary is a 44px grid with `place-items:center` and a block SVG,
+  so the icon is optically centred in its circle at any zoom.
