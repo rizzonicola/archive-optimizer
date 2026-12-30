@@ -71,7 +71,7 @@ class PhotoIntegrationTests(unittest.TestCase):
         return run_ok(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "300", "--jobs", "2",
+            "--timeout", "120", "--jobs", "2",
             # Effort 7 (product default) is slow on CI runners; these tests
             # assert metadata/pixels, not compression ratio.
             "--jxl-effort", "3", *extra,
@@ -185,7 +185,7 @@ class PhotoIntegrationTests(unittest.TestCase):
         results = {}
         for name, pix_fmt in fixtures:
             png = self.src / name
-            make_png(png, pix_fmt=pix_fmt, icc=self.icc)
+            make_png(png, size="128x96", pix_fmt=pix_fmt, icc=self.icc)
             if self.icc is not None and not icc_bytes(png):
                 self.skipTest("ExifTool non ha incorporato il profilo ICC")
             results[name] = (png, sha256(png), raw_pixel_hash(png), icc_bytes(png))
@@ -196,7 +196,7 @@ class PhotoIntegrationTests(unittest.TestCase):
         # product default, wins easily and is still fast on these
         # fixtures; the later --jxl-effort overrides the one in _run.
         proc = self._run(
-            "--verify", "--keep-metadata", "--jxl-effort", "7",
+            "--verify", "--keep-metadata", "--jxl-effort", "7", "--jobs", "1",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(tree_state(self.src), before)

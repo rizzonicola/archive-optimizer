@@ -132,14 +132,15 @@ class VideoIntegrationTests(unittest.TestCase):
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
             "--timeout", "300", "--verify", "--video-jobs", "1",
-            # Preset 6 (product default) is minutes per clip on CI runners;
+            # Preset 6 (product default) is minutes per clip on CI runners with
+            # Ubuntu 24.04 libsvtav1 1.8 (run #6 canceled in this step);
             # these tests assert streams/metadata/verify, not encode speed.
-            "--preset", "12", *extra,
+            "--preset", "13", *extra,
         )
 
     def test_av1_conversion_preserves_streams_metadata_chapters(self):
         source = self.src / "Clip 01.mkv"
-        make_video(source, duration=6.0, size="640x480")
+        make_video(source, duration=3.0, size="320x240")
         before = tree_state(self.src)
         source_size = source.stat().st_size
 
@@ -156,8 +157,8 @@ class VideoIntegrationTests(unittest.TestCase):
         self.assertEqual([s["codec_type"] for s in streams],
                          ["video", "audio", "subtitle"])
         self.assertEqual(streams[0]["codec_name"], "av1")
-        self.assertEqual(streams[0]["width"], 640)
-        self.assertEqual(streams[0]["height"], 480)
+        self.assertEqual(streams[0]["width"], 320)
+        self.assertEqual(streams[0]["height"], 240)
         self.assertEqual(streams[0]["pix_fmt"], "yuv420p")
         self.assertAlmostEqual(float(streams[0]["avg_frame_rate"].split("/")[0])
                                / float(streams[0]["avg_frame_rate"].split("/")[1]),
@@ -186,7 +187,7 @@ class VideoIntegrationTests(unittest.TestCase):
     def test_rotated_video_is_baked_upright(self):
         source = self.src / "rotated.mp4"
         ffmpeg(
-            "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30",
+            "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30",
             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
             "-t", "4", "-map", "0:v:0", "-map", "1:a:0",
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "18",
@@ -202,14 +203,14 @@ class VideoIntegrationTests(unittest.TestCase):
         stream = next(
             s for s in probe(output)["streams"] if s["codec_type"] == "video"
         )
-        self.assertEqual(stream["width"], 480)
-        self.assertEqual(stream["height"], 640)
+        self.assertEqual(stream["width"], 240)
+        self.assertEqual(stream["height"], 320)
         side_data = stream.get("side_data_list") or []
         self.assertFalse(any("rotation" in item for item in side_data))
 
     def test_default_strips_global_tags_keeps_streams_and_chapters(self):
         source = self.src / "privacy.mkv"
-        make_video(source, duration=6.0, size="640x480")
+        make_video(source, duration=3.0, size="320x240")
         self._run()  # bilanciato: metadati contenitore rimossi
 
         output = self.out / "privacy.mkv"
@@ -289,7 +290,7 @@ class VideoIntegrationTests(unittest.TestCase):
         proc = run_cli(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "300", "--preset", "12", "--crf", "0",
+            "--timeout", "300", "--preset", "13", "--crf", "0",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         output = self.out / "piccolo.mkv"
@@ -324,7 +325,7 @@ class VideoIntegrationTests(unittest.TestCase):
         proc = run_cli(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
-            "--timeout", "300", "--preset", "12",
+            "--timeout", "300", "--preset", "13",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         output = self.out / "hdr.mkv"
