@@ -227,14 +227,24 @@ def decode_png(jxl: Path, dest: Path) -> Path:
         capture_output=True, text=True, timeout=60,
     )
     if proc.returncode != 0:
-        # Old djxl (0.7) cannot write 16-bit alpha PNGs; FFmpeg's JXL
-        # decoder can, and the pixel hash below is what is being checked.
+        # Old djxl (0.7) cannot write 16-bit alpha PNGs ("Alpha bit
+        # depth does not match image bit depth"), and forcing
+        # --bits_per_sample=8 silently rescales RGB/alpha, so it cannot
+        # prove the pixels either. FFmpeg's JXL decoder can, at full
+        # RGBA64 depth; the pixel hash below is what is being checked.
+        # Mirror the product's proven raw_frame_hash invocation
+        # (-nostdin/-xerror, rgba64le): the plain form without
+        # -nostdin hung for the full 60s on CI's FFmpeg 6.1 while the
+        # product path decoded the same JXL fine (CI run #12).
         proc = subprocess.run(
             [
-                "ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(jxl),
-                "-frames:v", "1", "-pix_fmt", "rgba64be", str(dest),
+                "ffmpeg", "-hide_banner", "-v", "error", "-nostdin",
+                "-xerror", "-y", "-i", str(jxl),
+                "-map", "0:v:0", "-frames:v", "1",
+                "-pix_fmt", "rgba64le", str(dest),
             ],
             capture_output=True, text=True, timeout=60,
+            stdin=subprocess.DEVNULL,
         )
     if proc.returncode != 0:
         raise AssertionError(f"decode PNG fallita: {proc.stderr[-2000:]}")
@@ -277,7 +287,7 @@ def raw_pixel_hash(path: Path) -> str:
     try:
         proc = subprocess.run(
             [
-                "ffmpeg", "-hide_banner", "-v", "error",
+                "ffmpeg", "-hide_banner", "-v", "error", "-nostdin",
                 "-i", str(cleaned or path),
                 "-map", "0:v:0", "-frames:v", "1", "-pix_fmt", "rgba64le",
                 "-c:v", "rawvideo", "-f", "hash", "-hash", "sha256", "-",
