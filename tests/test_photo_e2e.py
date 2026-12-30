@@ -68,7 +68,7 @@ class PhotoIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _run(self, *extra: object):
+    def _run(self, *extra: object, cli_timeout: int = 1200):
         return run_ok(
             "--input", self.src, "--output", self.out,
             "--state-db", self.state, "--report", self.report,
@@ -76,6 +76,7 @@ class PhotoIntegrationTests(unittest.TestCase):
             # Effort 7 (product default) is slow on CI runners; these tests
             # assert metadata/pixels, not compression ratio.
             "--jxl-effort", "3", *extra,
+            timeout=cli_timeout,
         )
 
     def test_jpeg_lossless_and_metadata(self):
@@ -194,12 +195,15 @@ class PhotoIntegrationTests(unittest.TestCase):
                 self.skipTest("ExifTool non ha incorporato il profilo ICC")
             results[name] = (png, sha256(png), raw_pixel_hash(png), icc_bytes(png))
         before = tree_state(self.src)
-        # Effort 7 is the product default; --timeout 60 makes a stuck
-        # tool fail this test by name well inside the CI step timeout
-        # instead of the step being cancelled anonymously.
+        # Effort 7 is the product default; tight per-tool and whole-CLI
+        # timeouts make a stuck tool fail this test by name well inside
+        # the CI step timeout instead of the job being cancelled
+        # anonymously around five minutes (CI runs #6-#11).  Locally the
+        # whole test takes ~5s, so 20s/tool and 180s total are generous.
         proc = self._run(
             "--verify", "--keep-metadata", "--jxl-effort", "7",
-            "--jobs", "1", "--timeout", "60",
+            "--jobs", "1", "--timeout", "20",
+            cli_timeout=180,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(tree_state(self.src), before)
@@ -216,7 +220,16 @@ class PhotoIntegrationTests(unittest.TestCase):
                     decoded = decode_png(jxl, Path(td) / "decoded.png")
                     self.assertEqual(raw_pixel_hash(decoded), pixel_sha)
                     if icc:
-                        self.assertEqual(icc_bytes(decoded), icc)
+                        # cjxl folds an sRGB profile into the JXL colour
+                        # encoding; djxl then writes its own sRGB blob.
+                        # Same colour space, different bytes: accept an
+                        # exact blob or an sRGB-described one.
+                        got = icc_bytes(decoded)
+                        if got != icc:
+                            desc = photo_meta(decoded).get(
+                                "ICC_Profile:ProfileDescription", "",
+                            )
+                            self.assertIn("SRG", str(desc).upper())
                 meta = photo_meta(jxl)
                 self.assertTrue(any(k.endswith(":DateTimeOriginal") for k in meta))
                 self.assertTrue(any(k == "Composite:GPSPosition" for k in meta))

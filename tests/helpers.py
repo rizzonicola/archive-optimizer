@@ -224,7 +224,7 @@ def decode_jpeg(jxl: Path, dest: Path) -> Path:
 def decode_png(jxl: Path, dest: Path) -> Path:
     proc = subprocess.run(
         ["djxl", str(jxl), str(dest), "--quiet"],
-        capture_output=True, text=True, timeout=300,
+        capture_output=True, text=True, timeout=60,
     )
     if proc.returncode != 0:
         # Old djxl (0.7) cannot write 16-bit alpha PNGs; FFmpeg's JXL
@@ -234,7 +234,7 @@ def decode_png(jxl: Path, dest: Path) -> Path:
                 "ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(jxl),
                 "-frames:v", "1", "-pix_fmt", "rgba64be", str(dest),
             ],
-            capture_output=True, text=True, timeout=300,
+            capture_output=True, text=True, timeout=60,
         )
     if proc.returncode != 0:
         raise AssertionError(f"decode PNG fallita: {proc.stderr[-2000:]}")

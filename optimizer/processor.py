@@ -888,7 +888,10 @@ class Processor:
                     raise VerificationError(problem)
                 if _orientation_from_meta(after) != orientation:
                     raise VerificationError("orientamento non conservato")
-                if after.icc_sha256 != before.icc_sha256:
+                if after.icc_sha256 != before.icc_sha256 and not (
+                    before.icc_is_srgb
+                    and (not after.icc_sha256 or after.icc_is_srgb)
+                ):
                     raise VerificationError(
                         "profilo ICC non conservato dopo la rimozione metadati"
                     )
@@ -934,8 +937,18 @@ class Processor:
             text=False,
         )
         got = hashlib.sha256(proc.stdout or b"").hexdigest()
-        if got != before.icc_sha256:
-            raise VerificationError("profilo ICC non conservato nel PNG decodificato")
+        if got == before.icc_sha256:
+            return
+        if before.icc_is_srgb:
+            # djxl writes its own sRGB ICC blob for an sRGB-encoded JXL;
+            # a different blob describing the same sRGB space is the
+            # profile preserved, not altered.
+            meta = read_photo_meta(
+                self.cfg.tools, decoded, timeout=self.cfg.timeout,
+            )
+            if meta.icc_is_srgb or not meta.icc_sha256:
+                return
+        raise VerificationError("profilo ICC non conservato nel PNG decodificato")
 
     def _verify_final_jxl(self, entry: Entry, local: Path, jxl: Path,
                           before: PhotoMeta, quality: int, src_sha: str,

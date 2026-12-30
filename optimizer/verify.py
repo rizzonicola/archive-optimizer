@@ -197,6 +197,10 @@ class PhotoMeta:
     embedded_all: dict[str, str] = field(default_factory=dict)
     xmp_tags: dict[str, str] = field(default_factory=dict)
     icc_sha256: str = ""
+    # True when the ICC profile describes sRGB: cjxl encodes that as the
+    # JXL colour encoding itself and drops the ICC blob, so exact-hash
+    # comparison would reject every sRGB PNG (CI runs #6-#11).
+    icc_is_srgb: bool = False
     xmp_present: bool = False
     xmp_sha256: str = ""
     tags_seen: int = 0
@@ -662,6 +666,10 @@ def read_photo_meta(tools: Tools, path: Path, *, timeout: float | int = 0) -> Ph
             )
         items.append((group, name, value))
         short = name.strip().lower()
+        if short == "profiledescription" and group.lower().startswith("icc"):
+            desc = _exact(value).lower()
+            if desc in ("srgb", "srgb iec61966-2.1") or "srg_per_srg" in desc:
+                meta.icc_is_srgb = True
         if group == "File" and short == "filetype":
             meta.file_type = _exact(value)
         if group == "File" and short in ("imagewidth", "imageheight"):
@@ -785,8 +793,14 @@ def compare_photo_meta(
             if not any(_value_equal(canon, value, other) for other in got):
                 problems.append(f"{canon}={value!r} mancante o alterato")
     # The ICC profile identity itself, in keep and strip alike: a profile
-    # that changed or vanished changes how every pixel renders.
-    if before.icc_sha256 != after.icc_sha256:
+    # that changed or vanished changes how every pixel renders.  Sole
+    # exception: an sRGB profile, which cjxl folds into the JXL colour
+    # encoding and drops as a blob; sRGB in, sRGB (or no blob) out is
+    # preservation, anything else still fails closed.
+    srgb_equivalent = before.icc_is_srgb and (
+        not after.icc_sha256 or after.icc_is_srgb
+    )
+    if before.icc_sha256 != after.icc_sha256 and not srgb_equivalent:
         problems.append("profilo ICC mancante, aggiunto o alterato")
     if strict:
         if before.xmp_present != after.xmp_present:
@@ -824,6 +838,8 @@ def compare_photo_meta(
             for key, value in meta.embedded_all.items():
                 group = key.split(":", 1)[0]
                 if group.startswith(("xmp", "png")) or group == "file":
+                    continue
+                if srgb_equivalent and group.startswith("icc"):
                     continue
                 if _short_key(key) in _EXIF_TECHNICAL:
                     continue
