@@ -19,6 +19,7 @@ from tests.helpers import (
     decode_jpeg,
     decode_png,
     find_srgb_icc,
+    make_gradient_png,
     make_jpeg,
     make_png,
     photo_tools,
@@ -177,26 +178,28 @@ class PhotoIntegrationTests(unittest.TestCase):
 
     def test_png_alpha_icc_and_16bit(self):
         fixtures = [
-            ("alpha8.png", "rgba"),
-            ("alpha16.png", "rgba64be"),
+            ("alpha8.png", 8),
+            ("alpha16.png", 16),
         ]
-        for name, pix_fmt in fixtures:
-            (self.src / name).unlink(missing_ok=True)
         results = {}
-        for name, pix_fmt in fixtures:
+        for name, bit_depth in fixtures:
             png = self.src / name
-            make_png(png, size="128x96", pix_fmt=pix_fmt, icc=self.icc)
+            # Pure-Python gradient: byte-identical on every ffmpeg
+            # version, and lossless JXL is orders of magnitude smaller
+            # than the PNG at any effort, so conversion cannot flip
+            # with the runner's tool versions (CI runs #5-#8, where a
+            # noisy testsrc2 fixture kept the original and failed).
+            make_gradient_png(png, bit_depth=bit_depth, icc=self.icc)
             if self.icc is not None and not icc_bytes(png):
                 self.skipTest("ExifTool non ha incorporato il profilo ICC")
             results[name] = (png, sha256(png), raw_pixel_hash(png), icc_bytes(png))
         before = tree_state(self.src)
-        # PNG -> JXL is lossless (-d 0): at effort 3 cjxl 0.7 produces a
-        # file larger than these PNGs, so the optimizer correctly keeps
-        # the originals and no .jxl appears (CI run #5). Effort 7, the
-        # product default, wins easily and is still fast on these
-        # fixtures; the later --jxl-effort overrides the one in _run.
+        # Effort 7 is the product default; --timeout 60 makes a stuck
+        # tool fail this test by name well inside the CI step timeout
+        # instead of the step being cancelled anonymously.
         proc = self._run(
-            "--verify", "--keep-metadata", "--jxl-effort", "7", "--jobs", "1",
+            "--verify", "--keep-metadata", "--jxl-effort", "7",
+            "--jobs", "1", "--timeout", "60",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(tree_state(self.src), before)
@@ -205,7 +208,10 @@ class PhotoIntegrationTests(unittest.TestCase):
         for name, (png, src_sha, pixel_sha, icc) in results.items():
             with self.subTest(name=name):
                 jxl = self.out / (png.stem + ".jxl")
-                self.assertTrue(jxl.is_file(), f"{name} non convertito")
+                self.assertTrue(
+                    jxl.is_file(),
+                    f"{name} non convertito: {rows.get(name)}",
+                )
                 with tempfile.TemporaryDirectory() as td:
                     decoded = decode_png(jxl, Path(td) / "decoded.png")
                     self.assertEqual(raw_pixel_hash(decoded), pixel_sha)

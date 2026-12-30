@@ -159,6 +159,58 @@ def make_png(
     add_photo_metadata(path, icc=icc)
 
 
+def make_gradient_png(
+    path: Path,
+    *,
+    width: int = 256,
+    height: int = 192,
+    bit_depth: int = 8,
+    icc: Path | None = None,
+) -> None:
+    """Deterministic smooth RGBA gradient PNG, written in pure Python.
+
+    Unlike an ffmpeg lavfi fixture this is byte-identical on every
+    ffmpeg version, and a smooth gradient compresses far better as
+    lossless JXL than as PNG at any cjxl effort, so conversion never
+    depends on the runner's tool versions (CI runs #5-#8).
+    """
+    import struct
+    import zlib
+
+    rows = []
+    for y in range(height):
+        row = bytearray(b"\x00")
+        for x in range(width):
+            # 16-bit values are byte-replicated (v * 257), like a real
+            # 16-bit PNG promoted from 8-bit: cjxl 0.7 does not
+            # round-trip arbitrary 16-bit alpha values losslessly.
+            scale = 257 if bit_depth == 16 else 1
+            r = x * 255 // max(width - 1, 1) * scale
+            g = y * 255 // max(height - 1, 1) * scale
+            b = (x + y) * 255 // max(width + height - 2, 1) * scale
+            a = 127 * scale
+            if bit_depth == 16:
+                row += struct.pack(">HHHH", r, g, b, a)
+            else:
+                row += bytes((r, g, b, a))
+        rows.append(bytes(row))
+
+    def chunk(ctype: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload)) + ctype + payload
+            + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", width, height, bit_depth, 6, 0, 0, 0)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows), 6))
+        + chunk(b"IEND", b"")
+    )
+    add_photo_metadata(path, icc=icc)
+
+
 def decode_jpeg(jxl: Path, dest: Path) -> Path:
     proc = subprocess.run(
         ["djxl", str(jxl), str(dest), "--quiet"],
