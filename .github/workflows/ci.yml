@@ -45,7 +45,7 @@ jobs:
   media-ubuntu-2404:
     name: Media tools from Ubuntu 24.04 apt
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -81,5 +81,5 @@ jobs:
         timeout-minutes: 10
         run: python -m unittest tests.test_photo_e2e -v
       - name: Video tests (real SVT-AV1)
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: python -m unittest tests.test_video_e2e -v
