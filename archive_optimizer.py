@@ -992,6 +992,15 @@ def _main(argv: list[str] | None = None) -> int:
         )
         _emit("warning", message=f"jxl-effort ridotto a {clamped}")
         args.jxl_effort = clamped
+    max_preset = getattr(tools, "svt_max_preset", None)
+    if max_preset is not None and args.preset > max_preset:
+        clamped = max(0, int(max_preset))
+        _eprint(
+            f"ATTENZIONE: --preset {args.preset} supera il massimo "
+            f"supportato dal libsvtav1 installato ({clamped}); uso {clamped}."
+        )
+        _emit("warning", message=f"preset SVT-AV1 ridotto a {clamped}")
+        args.preset = clamped
 
     _print("Strumenti rilevati:")
     _print_tools(tools)

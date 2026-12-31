@@ -22,6 +22,7 @@ from optimizer.tools import Tools
 from optimizer.util import OptimizerError, VerificationError
 from optimizer.verify import (
     PhotoMeta,
+    _parse_streamhash,
     _secondary_signals,
     _secondary_signals_from_xmp,
     compare_photo_meta,
@@ -525,6 +526,33 @@ class ProcessorBonificaTests(unittest.TestCase):
             params = params_for(cfg, entry)
             self.assertEqual(params["effort"], 9)
             self.assertEqual(params["verify"], True)
+
+    def test_params_clamp_svt_preset_to_probed_maximum(self):
+        with tempfile.TemporaryDirectory() as td:
+            _src, _out, _source, _entry, cfg, _record, _p = self._setup(Path(td))
+            cfg.preset = 13
+            cfg.tools = Tools(svt_max_preset=12)
+            entry = Entry(key="v.mkv", rel="v.mkv", size=1, kind="video")
+            self.assertEqual(params_for(cfg, entry)["preset"], 12)
+
+    def test_streamhash_v1_and_v2_formats_parse(self):
+        digest = "d543c9c255fca057939f8c81003f2f04351624e622aa6da1923f2e21e22d9ce9"
+        # FFmpeg 6.1 (Ubuntu 24.04) streamhash format v1.
+        self.assertEqual(
+            _parse_streamhash(f"0,a,SHA256={digest}\n"),
+            (None, digest, ""),
+        )
+        # Newer FFmpeg format v2 with header and extradata.
+        extra = "643b0e23faf2831be78dddd3de11c0f1b4aac4d4f762554c9bdaab7cc1e9e409"
+        v2 = (
+            "#format: stream checksums\n#version: 2\n#hash: SHA256\n"
+            f"#extradata 0,                               5, {extra}\n"
+            "#stream#, size, hash\n"
+            f"0,       47237, {digest}\n"
+        )
+        self.assertEqual(_parse_streamhash(v2), (47237, digest, extra))
+        self.assertIsNone(_parse_streamhash("0,a,SHA256=xyz\n"))
+        self.assertIsNone(_parse_streamhash(""))
 
 
 class CleanupStagingTests(unittest.TestCase):

@@ -25,6 +25,9 @@ from dataclasses import dataclass, field
 EXIFTOOL_MIN_VERSION = (12, 23)
 # Highest effort the CLI/GUI may request; older cjxl stops lower (0.7: 9).
 JXL_EFFORT_CEILING = 10
+# Highest SVT-AV1 preset the CLI may request; a libsvtav1 build may stop
+# lower, so detect_tools probes the encoder help and callers clamp.
+SVT_PRESET_CEILING = 13
 
 _CJXL_REQUIRED_OPTIONS = (
     "--effort", "--lossless_jpeg", "--num_threads", "--quiet",
@@ -52,6 +55,9 @@ class Tools:
     # Highest --effort the installed cjxl accepts (None = not probed).
     # Callers must clamp requests to this value.
     jxl_max_effort: int | None = None
+    # Highest SVT-AV1 -preset the installed libsvtav1 accepts
+    # (None = not probed).  Callers must clamp requests to this value.
+    svt_max_preset: int | None = None
     # tool name -> human-readable capability problem, for honest reasons.
     capability_problems: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -206,6 +212,22 @@ def _parse_jxl_max_effort(help_text: str) -> int | None:
     return effort if 1 <= effort <= JXL_EFFORT_CEILING else None
 
 
+def _parse_svt_max_preset(help_text: str) -> int | None:
+    """Preset ceiling from ``ffmpeg -h encoder=libsvtav1`` help.
+
+    The option line reads ``-preset <int> ... Encoding preset
+    (from -2 to 13) (default -2)``; older builds stop lower.
+    """
+    match = re.search(
+        r"-preset\s+<int>.*?\(from\s+-?\d+\s+to\s+(\d+)\)",
+        help_text or "", re.DOTALL,
+    )
+    if not match:
+        return None
+    preset = int(match.group(1))
+    return preset if 0 <= preset <= SVT_PRESET_CEILING else None
+
+
 def _probe_jxl_tool(
     t: Tools, name: str, path: str, required: tuple[str, ...],
 ) -> bool:
@@ -318,6 +340,25 @@ def detect_tools() -> Tools:
         full_help, _help_error = _probe_text(
             t.ffmpeg, ["-hide_banner", "-h", "full"], timeout=30)
         t.ffmpeg_fps_mode = "-fps_mode" in full_help
+        if "libsvtav1" in t.encoders:
+            encoder_help, _enc_error = _probe_text(
+                t.ffmpeg, ["-hide_banner", "-h", "encoder=libsvtav1"],
+                timeout=30)
+            t.svt_max_preset = _parse_svt_max_preset(encoder_help)
+            if t.svt_max_preset is None:
+                # Help did not state a range: 12 is accepted by every
+                # libsvtav1 that has presets at all, a safe clamp.
+                t.svt_max_preset = 12
+                t.warnings.append(
+                    "preset massimo SVT-AV1 non rilevato dall'help di "
+                    "FFmpeg: limitato prudenzialmente a 12."
+                )
+            elif t.svt_max_preset < SVT_PRESET_CEILING:
+                t.warnings.append(
+                    f"libsvtav1 supporta preset SVT-AV1 fino a "
+                    f"{t.svt_max_preset}: valori superiori non sono "
+                    "supportati da questa versione."
+                )
 
     if not t.photo_ready:
         t.warnings.append(

@@ -1458,22 +1458,19 @@ def _subtitle_cues(ffmpeg: str, path: Path, stream_index: int,
     return cues
 
 
-def _stream_hash(ffmpeg: str, path: Path, stream_index: int,
-                 timeout: float) -> tuple[int, str, str]:
-    """(size, packet hash, extradata hash) of one stream, copied as-is."""
-    proc = run_tool(
-        [
-            ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-xerror",
-            "-protocol_whitelist", "file", "-i", _tool_path(path),
-            "-map", f"0:{stream_index}", "-c", "copy",
-            "-f", "streamhash", "-hash", "sha256", "-",
-        ],
-        timeout=timeout,
-    )
+def _parse_streamhash(text: str) -> tuple[int | None, str, str] | None:
+    """Parse streamhash muxer output, format v1 and v2.
+
+    FFmpeg <= 6.1 (Ubuntu 24.04) writes v1: ``0,a,SHA256=<hash>`` — no
+    size, no extradata line.  Newer FFmpeg writes v2 with a header block,
+    ``#extradata`` and ``0, <size>, <hash>``.  Both sides of a comparison
+    always come from the same binary, so a v1 tuple compares like with
+    like; the packet hash is the content proof either way.
+    """
     size = None
     digest = ""
     extradata = ""
-    for line in (proc.stdout or "").splitlines():
+    for line in (text or "").splitlines():
         line = line.strip()
         if line.startswith("#extradata"):
             parts = [p.strip() for p in line.split(",")]
@@ -1486,10 +1483,28 @@ def _stream_hash(ffmpeg: str, path: Path, stream_index: int,
                     size = int(parts[1])
                 except ValueError:
                     size = None
-                digest = parts[2]
-    if size is None or not re.fullmatch(r"[0-9a-fA-F]{64}", digest or ""):
-        raise VerificationError(f"streamhash non ottenibile per {path.name}")
+                digest = parts[2].removeprefix("SHA256=")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", digest or ""):
+        return None
     return size, digest.lower(), extradata.lower()
+
+
+def _stream_hash(ffmpeg: str, path: Path, stream_index: int,
+                 timeout: float) -> tuple[int | None, str, str]:
+    """(size, packet hash, extradata hash) of one stream, copied as-is."""
+    proc = run_tool(
+        [
+            ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-xerror",
+            "-protocol_whitelist", "file", "-i", _tool_path(path),
+            "-map", f"0:{stream_index}", "-c", "copy",
+            "-f", "streamhash", "-hash", "sha256", "-",
+        ],
+        timeout=timeout,
+    )
+    parsed = _parse_streamhash(proc.stdout or "")
+    if parsed is None:
+        raise VerificationError(f"streamhash non ottenibile per {path.name}")
+    return parsed
 
 
 def _decoded_audio_hash(ffmpeg: str, path: Path, stream_index: int,

@@ -335,7 +335,7 @@ class FakeToolDetectionTests(unittest.TestCase):
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
 
     def _detect(self, *, effort=9, exiftool_version="12.76", jxl_write=True,
-                fps_mode=True, svt=True, empty=False):
+                fps_mode=True, svt=True, svt_preset=13, empty=False):
         from optimizer.tools import detect_tools
 
         with tempfile.TemporaryDirectory(prefix="opt-fake-tools-") as td:
@@ -369,6 +369,12 @@ class FakeToolDetectionTests(unittest.TestCase):
                     "-version": "ffmpeg version 6.1\n",
                     "-encoders": encoders,
                     "-decoders": " V..... h264 h\n",
+                    "encoder=libsvtav1": (
+                        "libsvtav1 AVOptions:\n"
+                        "  -preset            <int>        E..V....... "
+                        f"Encoding preset (from -2 to {svt_preset}) "
+                        "(default -2)\n"
+                    ),
                     "full": "-fps_mode passthrough\n" if fps_mode else "-vsync\n",
                 })
                 self._write_fake(bin_dir, "ffprobe", {
@@ -382,8 +388,16 @@ class FakeToolDetectionTests(unittest.TestCase):
         self.assertTrue(tools.photo_ready, tools.photo_disabled_reason())
         self.assertTrue(tools.video_ready, tools.video_disabled_reason())
         self.assertEqual(tools.jxl_max_effort, 9)
+        self.assertEqual(tools.svt_max_preset, 13)
         self.assertEqual(tools.parsed_versions["cjxl"], (0, 7, 0))
         self.assertTrue(any("effort" in w and "9" in w for w in tools.warnings))
+
+    def test_svt_preset_ceiling_is_probed(self):
+        tools = self._detect(svt_preset=12)
+        self.assertTrue(tools.video_ready, tools.video_disabled_reason())
+        self.assertEqual(tools.svt_max_preset, 12)
+        self.assertTrue(any("preset" in w and "12" in w
+                            for w in tools.warnings))
 
     def test_old_exiftool_is_not_photo_ready(self):
         tools = self._detect(exiftool_version="12.20")

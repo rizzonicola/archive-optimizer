@@ -134,6 +134,14 @@ def effective_jxl_effort(cfg: Config) -> int:
     return effort
 
 
+def effective_svt_preset(cfg: Config) -> int:
+    preset = cfg.preset
+    maximum = cfg.tools.svt_max_preset if cfg.tools else None
+    if maximum is not None:
+        preset = min(preset, maximum)
+    return preset
+
+
 def params_for(cfg: Config, entry: Entry) -> dict:
     if entry.kind == "jpeg":
         return {
@@ -150,7 +158,8 @@ def params_for(cfg: Config, entry: Entry) -> dict:
         }
     if entry.kind == "video":
         return {
-            "codec": "av1", "crf": cfg.crf, "preset": cfg.preset,
+            "codec": "av1", "crf": cfg.crf,
+            "preset": effective_svt_preset(cfg),
             "audio_mode": cfg.audio_mode, "opus_bitrate": cfg.opus_bitrate,
             "keep_metadata": cfg.keep_metadata, "container": "mkv",
             "verify": cfg.verify,
@@ -1368,7 +1377,7 @@ class Processor:
             "-fps_mode", "passthrough",
             "-c:v", "libsvtav1",
             "-crf", str(self.cfg.crf),
-            "-preset", str(self.cfg.preset),
+            "-preset", str(effective_svt_preset(self.cfg)),
         ]
         pix_fmt = video.get("pix_fmt")
         if pix_fmt and pix_fmt != "unknown":

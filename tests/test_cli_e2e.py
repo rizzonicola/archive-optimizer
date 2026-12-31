@@ -461,18 +461,20 @@ class OrchestrationUnitTests(unittest.TestCase):
         ]
         fake_tools = SimpleNamespace(
             versions={}, warnings=[], photo_ready=True, video_ready=True,
-            jxl_max_effort=9,
+            jxl_max_effort=9, svt_max_preset=12,
         )
         with mock.patch.object(cli, "detect_tools", return_value=fake_tools):
             with contextlib.redirect_stdout(io.StringIO()) as captured, \
                     contextlib.redirect_stderr(io.StringIO()) as errors:
                 self.assertEqual(
-                    cli.main([*argv, "--json-events", "--jxl-effort", "10"]),
+                    cli.main([*argv, "--json-events", "--jxl-effort", "10",
+                              "--preset", "13"]),
                     0,
                 )
-            # Effort above the installed cjxl maximum is clamped with a
-            # warning instead of failing per-file later.
+            # Effort/preset above the installed tool maxima are clamped
+            # with a warning instead of failing per-file later.
             self.assertIn("uso 9", errors.getvalue())
+            self.assertIn("uso 12", errors.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(argv), 0)
         self.assertIn('"event": "plan"', captured.getvalue())

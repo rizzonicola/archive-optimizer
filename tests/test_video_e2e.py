@@ -138,6 +138,14 @@ class VideoIntegrationTests(unittest.TestCase):
             "--preset", "13", *extra,
         )
 
+    def assert_converted(self, name: str) -> dict:
+        # The report reason is the diagnosis when a conversion falls
+        # back to copy (e.g. an old-FFmpeg verify difference in CI):
+        # surface it in the failure instead of a bare codec mismatch.
+        row = {r["source"]: r for r in read_report(self.report)}[name]
+        self.assertEqual(row["status"], "converted", row)
+        return row
+
     def test_av1_conversion_preserves_streams_metadata_chapters(self):
         source = self.src / "Clip 01.mkv"
         make_video(source, duration=3.0, size="320x240")
@@ -145,6 +153,7 @@ class VideoIntegrationTests(unittest.TestCase):
         source_size = source.stat().st_size
 
         self._run("--profile", "balanced", "--keep-metadata")
+        self.assert_converted("Clip 01.mkv")
         self.assertEqual(tree_state(self.src), before)
 
         output = self.out / "Clip 01.mkv"
@@ -198,6 +207,7 @@ class VideoIntegrationTests(unittest.TestCase):
         rotated.replace(source)
 
         self._run("--profile", "balanced")
+        self.assert_converted("rotated.mp4")
         output = self.out / "rotated.mkv"
         self.assertTrue(output.is_file())
         stream = next(
@@ -212,6 +222,7 @@ class VideoIntegrationTests(unittest.TestCase):
         source = self.src / "privacy.mkv"
         make_video(source, duration=3.0, size="320x240")
         self._run()  # bilanciato: metadati contenitore rimossi
+        self.assert_converted("privacy.mkv")
 
         output = self.out / "privacy.mkv"
         self.assertTrue(output.is_file())
@@ -238,6 +249,7 @@ class VideoIntegrationTests(unittest.TestCase):
         # Synthetic footage is already cheap in H.264: use the compact profile
         # so the size rule (keep original when AV1 is bigger) does not apply.
         self._run("--profile", "compact")
+        self.assert_converted("sottotitoli.mp4")
 
         output = self.out / "sottotitoli.mkv"
         doc = probe(output)
@@ -305,6 +317,7 @@ class VideoIntegrationTests(unittest.TestCase):
         source = self.src / "audio.mkv"
         make_video(source, duration=4.0, size="320x240")
         self._run("--audio-mode", "opus", "--opus-bitrate", "128k")
+        self.assert_converted("audio.mkv")
         output = self.out / "audio.mkv"
         doc = probe(output)
         audio = [s for s in doc["streams"] if s["codec_type"] == "audio"]
@@ -328,6 +341,7 @@ class VideoIntegrationTests(unittest.TestCase):
             "--timeout", "300", "--preset", "13",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assert_converted("hdr.mkv")
         output = self.out / "hdr.mkv"
         stream = next(s for s in probe(output)["streams"] if s["codec_type"] == "video")
         self.assertEqual(stream["codec_name"], "av1")
